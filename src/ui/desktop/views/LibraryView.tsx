@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { Heart, ListMusic, Music2, Play, Plus } from 'lucide-react';
-import { TrackRow } from '../components/TrackRow';
-import { useLibrary } from '../context/LibraryContext';
-import { useNavigation } from '../context/NavigationContext';
-import { usePlayer } from '../context/PlayerContext';
-import { useToast } from '../context/ToastContext';
+import { getPlaylistHqUrl } from '@core';
+import { useLibrary } from '../../context/LibraryContext';
+import { useNavigation } from '../../context/NavigationContext';
+import { usePlayer } from '../../context/PlayerContext';
+import { useToast } from '../../context/ToastContext';
+import { TrackRow } from '../../shared/TrackRow';
 
 interface LibraryViewProps {
   initialTab?: 'liked' | 'playlists';
@@ -38,7 +39,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ initialTab = 'liked' }
         <div>
           <h1 className="text-2xl font-bold text-white">Медиатека</h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Локальная коллекция (сохраняется на устройстве; синхронизация появится в следующих версиях)
+            Локальная коллекция любимых треков и сохранённых плейлистов
           </p>
         </div>
 
@@ -94,7 +95,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ initialTab = 'liked' }
               <Heart className="w-9 h-9 text-zinc-600 mx-auto mb-2" />
               <div className="text-sm font-medium text-zinc-300">Список любимых пока пуст</div>
               <p className="text-xs text-zinc-500 mt-1">
-                Нажмите на сердечко у любого трека в чартах или поиске, чтобы сохранить его здесь.
+                Нажмите на сердечко у любого трека в подборках или поиске, чтобы сохранить его здесь.
               </p>
             </div>
           ) : (
@@ -134,34 +135,37 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ initialTab = 'liked' }
               <ListMusic className="w-9 h-9 text-zinc-600 mx-auto mb-2" />
               <div className="text-sm font-medium text-zinc-300">Нет локальных плейлистов</div>
               <p className="text-xs text-zinc-500 mt-1">
-                Создайте первый плейлист выше и добавляйте в него треки через меню «•••».
+                Создайте плейлист выше или сохраните персональный микс с Главной.
               </p>
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-              {playlists.map((pl) => (
-                <div
-                  key={pl.id}
-                  onClick={() => navigate({ view: 'playlist', playlistId: pl.id })}
-                  className="group p-3 rounded-2xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.05] transition-all cursor-pointer"
-                >
-                  <div className="aspect-square rounded-xl bg-zinc-800 overflow-hidden mb-3 flex items-center justify-center">
-                    {pl.coverLarge || pl.coverMedium ? (
-                      <img
-                        src={pl.coverLarge || pl.coverMedium}
-                        alt={pl.title}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <Music2 className="w-10 h-10 text-zinc-600" />
-                    )}
+              {playlists.map((pl) => {
+                const cover = getPlaylistHqUrl(pl);
+                return (
+                  <div
+                    key={pl.id}
+                    onClick={() => navigate({ view: 'playlist', playlistId: pl.id })}
+                    className="group p-3 rounded-2xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.05] transition-all cursor-pointer"
+                  >
+                    <div className="aspect-square rounded-xl bg-zinc-800 overflow-hidden mb-3 flex items-center justify-center">
+                      {cover ? (
+                        <img
+                          src={cover}
+                          alt={pl.title}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Music2 className="w-10 h-10 text-zinc-600" />
+                      )}
+                    </div>
+                    <div className="text-sm font-semibold text-white truncate">{pl.title}</div>
+                    <div className="text-xs text-zinc-400 mt-0.5">
+                      {pl.tracks?.length ?? 0} треков
+                    </div>
                   </div>
-                  <div className="text-sm font-semibold text-white truncate">{pl.title}</div>
-                  <div className="text-xs text-zinc-400 mt-0.5">
-                    {pl.tracks?.length ?? 0} треков
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>

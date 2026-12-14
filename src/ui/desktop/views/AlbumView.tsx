@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Disc3, ListPlus, Play } from 'lucide-react';
-import type { Album } from '@core';
+import { getAlbumHqUrl, type Album } from '@core';
 import { getEnalRuntime } from '@providers/bootstrap';
-import { TrackRow } from '../components/TrackRow';
-import { useNavigation } from '../context/NavigationContext';
-import { usePlayer } from '../context/PlayerContext';
-import { useToast } from '../context/ToastContext';
-import { formatTotalDuration } from '../utils/format';
+import { useNavigation } from '../../context/NavigationContext';
+import { usePlayer } from '../../context/PlayerContext';
+import { useToast } from '../../context/ToastContext';
+import { TrackRow } from '../../shared/TrackRow';
+import { formatTotalDuration } from '../../utils/format';
 
 interface AlbumViewProps {
   albumId: string;
@@ -85,18 +85,17 @@ export const AlbumView: React.FC<AlbumViewProps> = ({ albumId }) => {
     }
     pushToast({
       type: 'success',
-      title: `Альбом добавлен в очередь`,
+      title: 'Альбом добавлен в очередь',
       message: `${tracks.length} треков из «${album.title}»`
     });
   };
 
   return (
     <div className="pb-10">
-      {/* Шапка альбома */}
       <div className="relative overflow-hidden px-6 pt-8 pb-7 bg-gradient-to-b from-white/[0.08] via-white/[0.03] to-transparent">
         <div className="flex flex-col sm:flex-row items-start sm:items-end gap-6">
           <img
-            src={album.coverXl || album.coverLarge || album.coverMedium}
+            src={getAlbumHqUrl(album)}
             alt={album.title}
             className="w-44 h-44 sm:w-52 sm:h-52 rounded-2xl object-cover shadow-[0_20px_60px_rgba(0,0,0,0.65)] shrink-0 bg-zinc-800"
           />
@@ -160,7 +159,6 @@ export const AlbumView: React.FC<AlbumViewProps> = ({ albumId }) => {
         </div>
       </div>
 
-      {/* Треклист */}
       <div className="px-6 mt-2 space-y-1">
         {tracks.map((track, idx) => (
           <TrackRow

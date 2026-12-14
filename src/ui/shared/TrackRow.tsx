@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Heart, ListPlus, Loader2, MoreHorizontal, Pause, Play, Plus, Trash2 } from 'lucide-react';
-import type { Track } from '@core';
+import { getTrackThumbUrl, type Track } from '@core';
 import { useLibrary } from '../context/LibraryContext';
 import { useNavigation } from '../context/NavigationContext';
 import { usePlayer } from '../context/PlayerContext';
@@ -33,6 +33,7 @@ export const TrackRow: React.FC<TrackRowProps> = ({
   const isPlaying = isCurrent && status === 'playing';
   const isLoading = isCurrent && (status === 'resolving' || status === 'buffering');
   const liked = isLiked(track.id);
+  const thumbUrl = getTrackThumbUrl(track);
 
   const handlePlay = () => {
     if (isCurrent) {
@@ -89,15 +90,15 @@ export const TrackRow: React.FC<TrackRowProps> = ({
         </button>
       </div>
 
-      {/* Обложка + Название + Артист */}
+      {/* Обложка (thumb 250-500px) + Название + Артист */}
       <div className="flex items-center gap-3 min-w-0">
         <div
           onClick={handlePlay}
           className="relative w-10 h-10 rounded-lg overflow-hidden bg-zinc-800 shrink-0 cursor-pointer"
         >
-          {track.coverSmall || track.coverMedium ? (
+          {thumbUrl ? (
             <img
-              src={track.coverMedium || track.coverSmall}
+              src={thumbUrl}
               alt={track.title}
               loading="lazy"
               className="w-full h-full object-cover"
@@ -209,7 +210,7 @@ export const TrackRow: React.FC<TrackRowProps> = ({
                   className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-zinc-200 hover:bg-white/10 text-left cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5 text-[#10e8a0]" />
-                  Сыграть следующим
+                  Сыграет следующим
                 </button>
                 <button
                   type="button"

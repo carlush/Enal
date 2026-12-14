@@ -9,13 +9,13 @@ import {
 
 export const SOUNDCLOUD_MANIFEST: PluginManifest = {
   id: 'com.enal.provider.soundcloud',
-  name: 'SoundCloud Fallback',
+  name: 'SoundCloud Fallback (yt-dlp)',
   version: '0.1.1',
   description:
-    'Запасной аудиопровайдер на базе публичного веб-API SoundCloud (HLS и progressive MP3) с автоматическим получением client_id.',
+    'Автоматический резервный аудиоисточник через yt-dlp (scsearch3) с фильтрацией 30-секундных превью и максимальным битрейтом.',
   author: 'Enal Core',
   capabilities: ['audio-stream'],
-  platforms: ['desktop', 'android'],
+  platforms: ['desktop'],
   priority: 50,
   builtin: true
 };
@@ -29,16 +29,20 @@ export class SoundCloudStreamProvider implements AudioStreamProvider {
     return Boolean(track.title && track.artist);
   }
 
-  async resolveStream(track: Track, _options?: StreamResolveOptions): Promise<ResolvedStream> {
+  async resolveStream(track: Track, options?: StreamResolveOptions): Promise<ResolvedStream> {
     const bridge = getPlatformBridge();
-    if (!bridge.resolveSoundCloudStream) {
-      throw new Error('Текущая платформа не поддерживает экстрактор SoundCloud.');
+    if (!bridge.resolveAudioWithEngine) {
+      throw new Error('Текущая платформа не поддерживает аудиодвижок yt-dlp.');
     }
 
-    const res = await bridge.resolveSoundCloudStream({
+    const res = await bridge.resolveAudioWithEngine({
+      trackId: track.id,
       title: track.title,
       artist: track.artist,
-      durationSec: track.durationSec
+      album: track.album,
+      durationSec: track.durationSec,
+      source: 'soundcloud',
+      forceRefresh: options?.forceRefresh
     });
 
     return {
@@ -48,7 +52,12 @@ export class SoundCloudStreamProvider implements AudioStreamProvider {
       streamUrl: res.streamUrl,
       mimeType: res.mimeType,
       isHls: res.isHls,
+      codec: res.codec,
+      codecLabel: res.codecLabel,
       bitrateKbps: res.bitrateKbps,
+      sampleRateHz: res.sampleRateHz,
+      cacheMode: res.cacheMode,
+      sourceVideoId: res.sourceId,
       matchedTitle: res.matchedTitle,
       matchedArtist: res.matchedArtist,
       matchedDurationSec: res.matchedDurationSec,
@@ -56,7 +65,7 @@ export class SoundCloudStreamProvider implements AudioStreamProvider {
       matchLabel: res.matchLabel,
       resolvedAt: Date.now(),
       expiresAt: res.expiresAt,
-      fromCache: false
+      fromCache: res.cacheMode === 'disk-cache'
     };
   }
 }

@@ -31,3 +31,16 @@ export function formatTotalDuration(seconds?: number): string {
   }
   return `${mins} мин`;
 }
+
+export function formatSampleRate(hz?: number): string {
+  if (!hz || hz <= 0) return '';
+  const khz = hz / 1000;
+  return `${Number.isInteger(khz) ? khz : khz.toFixed(1)} kHz`;
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 МБ';
+  const mb = bytes / (1024 * 1024);
+  if (mb < 1) return `${Math.round(bytes / 1024)} КБ`;
+  return `${mb.toFixed(1)} МБ`;
+}

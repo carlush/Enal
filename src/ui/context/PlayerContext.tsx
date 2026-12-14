@@ -9,19 +9,26 @@ import React, {
 import Hls from 'hls.js';
 import {
   getPlatformBridge,
+  getTrackHqUrl,
+  getTrackThumbUrl,
+  type DspPresetId,
   type PlaybackStatus,
   type RepeatMode,
   type ResolvedStream,
   type Track
 } from '@core';
 import { getEnalRuntime } from '@providers/bootstrap';
+import { useSettings } from './SettingsContext';
 import { useToast } from './ToastContext';
 
 const VOLUME_STORAGE_KEY = 'enal:player:volume:v1';
+const MAX_CONSECUTIVE_FAILURES = 3;
 
 interface PlayerContextValue {
   currentTrack: Track | null;
   currentStream: ResolvedStream | null;
+  ultraArtworkUrl: string | undefined;
+  isLoadingUltraArt: boolean;
   queue: Track[];
   queueIndex: number;
   history: Track[];
@@ -33,6 +40,7 @@ interface PlayerContextValue {
   shuffle: boolean;
   repeat: RepeatMode;
   isQueueOpen: boolean;
+  isCinemaOpen: boolean;
   playTrack: (track: Track, contextList?: Track[]) => void;
   playFromQueueIndex: (index: number) => void;
   addToQueue: (track: Track) => void;
@@ -50,6 +58,7 @@ interface PlayerContextValue {
   cycleRepeat: () => void;
   setQueueOpen: (open: boolean) => void;
   toggleQueue: () => void;
+  setCinemaOpen: (open: boolean) => void;
 }
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
@@ -65,19 +74,30 @@ function loadInitialVolume(): number {
   }
 }
 
+const DSP_CURVES: Record<DspPresetId, { low: number; mid: number; high: number }> = {
+  direct: { low: 0, mid: 0, high: 0 },
+  hifi: { low: 2.5, mid: -1.0, high: 3.5 },
+  bass: { low: 6.0, mid: -1.5, high: 1.0 },
+  vocal: { low: -2.0, mid: 4.5, high: 2.0 }
+};
+
 export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { pushToast } = useToast();
-  const { streamResolver } = getEnalRuntime();
+  const { settings } = useSettings();
+  const { streamResolver, artworkResolver, recommendations } = getEnalRuntime();
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   if (!audioRef.current && typeof Audio !== 'undefined') {
     const audio = new Audio();
     audio.preload = 'auto';
+    audio.crossOrigin = 'anonymous';
     audioRef.current = audio;
   }
 
   const [currentTrack, setCurrentTrack] = useState<Track | null>(null);
   const [currentStream, setCurrentStream] = useState<ResolvedStream | null>(null);
+  const [ultraArtworkUrl, setUltraArtworkUrl] = useState<string | undefined>(undefined);
+  const [isLoadingUltraArt, setIsLoadingUltraArt] = useState<boolean>(false);
   const [queue, setQueue] = useState<Track[]>([]);
   const [queueIndex, setQueueIndex] = useState<number>(-1);
   const [history, setHistory] = useState<Track[]>([]);
@@ -89,17 +109,32 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [shuffle, setShuffle] = useState<boolean>(false);
   const [repeat, setRepeat] = useState<RepeatMode>('off');
   const [isQueueOpen, setQueueOpen] = useState<boolean>(false);
+  const [isCinemaOpen, setCinemaOpen] = useState<boolean>(false);
 
-  // Refs для синхронного доступа в event listeners и защиты от race conditions
+  // Refs для предотвращения race conditions и управления circuit breaker
   const hlsRef = useRef<Hls | null>(null);
   const requestIdRef = useRef<number>(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const retriedRef = useRef<boolean>(false);
+  const consecutiveFailuresRef = useRef<number>(0);
+  const trackStartedAtTimeRef = useRef<number>(0);
+  const trackCompletionRecordedRef = useRef<boolean>(false);
+
+  // Web Audio DSP refs (подключается лениво только при выборе пресета != 'direct')
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const eqNodesRef = useRef<{
+    low: BiquadFilterNode;
+    mid: BiquadFilterNode;
+    high: BiquadFilterNode;
+  } | null>(null);
+
   const currentTrackRef = useRef<Track | null>(null);
   const queueRef = useRef<Track[]>([]);
   const queueIndexRef = useRef<number>(-1);
   const shuffleRef = useRef<boolean>(false);
   const repeatRef = useRef<RepeatMode>('off');
   const statusRef = useRef<PlaybackStatus>('idle');
+  const isCinemaOpenRef = useRef<boolean>(false);
 
   currentTrackRef.current = currentTrack;
   queueRef.current = queue;
@@ -107,19 +142,98 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   shuffleRef.current = shuffle;
   repeatRef.current = repeat;
   statusRef.current = status;
+  isCinemaOpenRef.current = isCinemaOpen;
 
+  // Применение громкости
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
     audio.volume = muted ? 0 : volume;
   }, [volume, muted]);
 
+  // Web Audio DSP пресеты (в режиме 'direct' звуковой тракт остаётся нетронутым, пока пресет не переключён)
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const preset = settings.dspPreset;
+
+    if (preset === 'direct' && !audioCtxRef.current) {
+      return;
+    }
+
+    if (!audioCtxRef.current && typeof AudioContext !== 'undefined') {
+      try {
+        const ctx = new AudioContext();
+        const source = ctx.createMediaElementSource(audio);
+
+        const low = ctx.createBiquadFilter();
+        low.type = 'lowshelf';
+        low.frequency.value = 90;
+
+        const mid = ctx.createBiquadFilter();
+        mid.type = 'peaking';
+        mid.frequency.value = 1500;
+        mid.Q.value = 1.0;
+
+        const high = ctx.createBiquadFilter();
+        high.type = 'highshelf';
+        high.frequency.value = 8000;
+
+        source.connect(low);
+        low.connect(mid);
+        mid.connect(high);
+        high.connect(ctx.destination);
+
+        audioCtxRef.current = ctx;
+        eqNodesRef.current = { low, mid, high };
+      } catch {
+        return;
+      }
+    }
+
+    const eq = eqNodesRef.current;
+    const ctx = audioCtxRef.current;
+    if (!eq || !ctx) return;
+
+    const curve = DSP_CURVES[preset] ?? DSP_CURVES.direct;
+    eq.low.gain.setTargetAtTime(curve.low, ctx.currentTime, 0.04);
+    eq.mid.gain.setTargetAtTime(curve.mid, ctx.currentTime, 0.04);
+    eq.high.gain.setTargetAtTime(curve.high, ctx.currentTime, 0.04);
+  }, [settings.dspPreset]);
+
+  // Ленивая подгрузка 3K–4K обложки для текущего играющего трека
+  useEffect(() => {
+    if (!currentTrack) {
+      setUltraArtworkUrl(undefined);
+      setIsLoadingUltraArt(false);
+      return;
+    }
+
+    let cancelled = false;
+    const fallbackHq = getTrackHqUrl(currentTrack);
+    setUltraArtworkUrl(currentTrack.artwork?.ultra ?? fallbackHq);
+    setIsLoadingUltraArt(true);
+
+    artworkResolver
+      .resolveUltraArtwork(currentTrack)
+      .then((url) => {
+        if (cancelled) return;
+        setUltraArtworkUrl(url ?? fallbackHq);
+        setIsLoadingUltraArt(false);
+      })
+      .catch(() => {
+        if (!cancelled) setIsLoadingUltraArt(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack, artworkResolver]);
+
   const setVolume = useCallback((value: number) => {
     const clamped = Math.min(1, Math.max(0, value));
     setVolumeState(clamped);
-    if (clamped > 0) {
-      setMuted(false);
-    }
+    if (clamped > 0) setMuted(false);
     try {
       localStorage.setItem(VOLUME_STORAGE_KEY, String(clamped));
     } catch {
@@ -138,12 +252,29 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, []);
 
+  const finalizeListeningSignal = useCallback(() => {
+    const prevTrack = currentTrackRef.current;
+    const audio = audioRef.current;
+    if (!prevTrack || !audio || trackCompletionRecordedRef.current) return;
+    const listened = Math.max(audio.currentTime || 0, trackStartedAtTimeRef.current);
+    if (listened > 0.5) {
+      recommendations.recordTrackCompletion(prevTrack, listened);
+      trackCompletionRecordedRef.current = true;
+    }
+  }, [recommendations]);
+
   const loadAndPlay = useCallback(
     async (track: Track, forceRefresh = false) => {
       const audio = audioRef.current;
       if (!audio) return;
 
+      finalizeListeningSignal();
+
       const reqId = ++requestIdRef.current;
+      abortControllerRef.current?.abort();
+      const abortController = new AbortController();
+      abortControllerRef.current = abortController;
+
       if (!forceRefresh) {
         retriedRef.current = false;
       }
@@ -158,10 +289,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setCurrentTime(0);
       setDuration(track.durationSec || 0);
       setStatus('resolving');
+      trackStartedAtTimeRef.current = 0;
+      trackCompletionRecordedRef.current = false;
 
       try {
         const resolved = await streamResolver.resolve(track, { forceRefresh });
-        if (reqId !== requestIdRef.current) return;
+        if (reqId !== requestIdRef.current || abortController.signal.aborted) return;
 
         const bridge = getPlatformBridge();
         const playableUrl = bridge.toPlayableUrl
@@ -181,9 +314,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const hls = new Hls({ enableWorker: true });
             hlsRef.current = hls;
 
-            hls.on(Hls.Events.MANIFEST_PARSED, () => {
-              resolveHls();
-            });
+            hls.on(Hls.Events.MANIFEST_PARSED, () => resolveHls());
 
             hls.on(Hls.Events.ERROR, (_event, data) => {
               if (!data.fatal) return;
@@ -199,7 +330,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             hls.loadSource(playableUrl);
             hls.attachMedia(audio);
           });
-          if (reqId !== requestIdRef.current) {
+
+          if (reqId !== requestIdRef.current || abortController.signal.aborted) {
             destroyHls();
             return;
           }
@@ -208,16 +340,36 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           audio.load();
         }
 
+        if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+          await audioCtxRef.current.resume().catch(() => undefined);
+        }
+
         await audio.play();
-        if (reqId !== requestIdRef.current) return;
+        if (reqId !== requestIdRef.current || abortController.signal.aborted) return;
+
+        consecutiveFailuresRef.current = 0;
         setStatus('playing');
       } catch (err) {
-        if (reqId !== requestIdRef.current) return;
+        if (reqId !== requestIdRef.current || abortController.signal.aborted) return;
         if (err instanceof DOMException && err.name === 'AbortError') {
           return;
         }
-        const message = err instanceof Error ? err.message : 'Ошибка загрузки аудиопотока';
+
+        consecutiveFailuresRef.current += 1;
         setStatus('error');
+
+        if (consecutiveFailuresRef.current >= MAX_CONSECUTIVE_FAILURES) {
+          consecutiveFailuresRef.current = 0;
+          pushToast({
+            type: 'error',
+            title: 'Воспроизведение остановлено',
+            message:
+              'Слишком много сетевых ошибок подряд (3). Проверьте сеть или настройки прокси в разделе «Настройки».'
+          });
+          return;
+        }
+
+        const message = err instanceof Error ? err.message : 'Ошибка загрузки аудиопотока';
         pushToast({
           type: 'error',
           title: `Не удалось воспроизвести «${track.title}»`,
@@ -225,7 +377,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       }
     },
-    [destroyHls, pushToast, streamResolver]
+    [destroyHls, finalizeListeningSignal, pushToast, streamResolver]
   );
 
   const pushHistory = useCallback((track: Track | null) => {
@@ -235,6 +387,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const playTrack = useCallback(
     (track: Track, contextList?: Track[]) => {
+      consecutiveFailuresRef.current = 0;
       if (currentTrackRef.current && currentTrackRef.current.id !== track.id) {
         pushHistory(currentTrackRef.current);
       }
@@ -268,6 +421,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (index: number) => {
       const target = queueRef.current[index];
       if (!target) return;
+      consecutiveFailuresRef.current = 0;
       if (currentTrackRef.current && currentTrackRef.current.id !== target.id) {
         pushHistory(currentTrackRef.current);
       }
@@ -279,12 +433,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const addToQueue = useCallback(
     (track: Track) => {
-      setQueue((prev) => {
-        if (prev.length === 0) {
-          return [track];
-        }
-        return [...prev, track];
-      });
+      setQueue((prev) => (prev.length === 0 ? [track] : [...prev, track]));
       pushToast({
         type: 'success',
         title: 'Добавлено в очередь',
@@ -411,6 +560,9 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         void loadAndPlay(track, true);
         return;
       }
+      if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+        void audioCtxRef.current.resume().catch(() => undefined);
+      }
       void audio
         .play()
         .then(() => setStatus('playing'))
@@ -423,14 +575,17 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [loadAndPlay]);
 
-  const seekTo = useCallback((seconds: number) => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    const maxDur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : duration;
-    const clamped = Math.min(maxDur || seconds, Math.max(0, seconds));
-    audio.currentTime = clamped;
-    setCurrentTime(clamped);
-  }, [duration]);
+  const seekTo = useCallback(
+    (seconds: number) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+      const maxDur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : duration;
+      const clamped = Math.min(maxDur || seconds, Math.max(0, seconds));
+      audio.currentTime = clamped;
+      setCurrentTime(clamped);
+    },
+    [duration]
+  );
 
   const seekRelative = useCallback(
     (deltaSeconds: number) => {
@@ -449,18 +604,32 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const toggleQueue = useCallback(() => setQueueOpen((prev) => !prev), []);
 
-  // Подписка на события HTMLAudioElement (включая авто-перезапрос протухшего потока)
+  // События HTMLAudioElement + circuit breaker + вкус пользователя
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
 
-    const onTimeUpdate = () => setCurrentTime(audio.currentTime || 0);
+    const onTimeUpdate = () => {
+      const t = audio.currentTime || 0;
+      setCurrentTime(t);
+      if (t > trackStartedAtTimeRef.current) {
+        trackStartedAtTimeRef.current = t;
+      }
+      const tr = currentTrackRef.current;
+      if (tr && !trackCompletionRecordedRef.current && tr.durationSec > 0 && t >= tr.durationSec * 0.5) {
+        recommendations.recordTrackCompletion(tr, t);
+        trackCompletionRecordedRef.current = true;
+      }
+    };
     const onDurationChange = () => {
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         setDuration(audio.duration);
       }
     };
-    const onPlaying = () => setStatus('playing');
+    const onPlaying = () => {
+      consecutiveFailuresRef.current = 0;
+      setStatus('playing');
+    };
     const onPause = () => {
       if (statusRef.current !== 'resolving' && statusRef.current !== 'error') {
         setStatus('paused');
@@ -476,21 +645,33 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     const onError = () => {
       const track = currentTrackRef.current;
-      if (!track || !audio.src) return;
+      if (!track || (!audio.src && !hlsRef.current)) return;
 
       if (!retriedRef.current) {
         retriedRef.current = true;
         streamResolver.invalidate(track.id);
         pushToast({
           type: 'warning',
-          title: 'Поток истёк или недоступен',
-          message: `Обновляем аудиопоток для «${track.title}»...`
+          title: 'Обновление аудиопотока',
+          message: `Повторный запрос для «${track.title}»...`
         });
         void loadAndPlay(track, true);
         return;
       }
 
+      consecutiveFailuresRef.current += 1;
       setStatus('error');
+
+      if (consecutiveFailuresRef.current >= MAX_CONSECUTIVE_FAILURES) {
+        consecutiveFailuresRef.current = 0;
+        pushToast({
+          type: 'error',
+          title: 'Воспроизведение остановлено',
+          message: '3 ошибки воспроизведения подряд. Проверьте подключение в разделе «Настройки».'
+        });
+        return;
+      }
+
       pushToast({
         type: 'error',
         title: `Ошибка воспроизведения «${track.title}»`,
@@ -508,6 +689,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     return () => {
       destroyHls();
+      abortControllerRef.current?.abort();
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('durationchange', onDurationChange);
       audio.removeEventListener('playing', onPlaying);
@@ -516,11 +698,19 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       audio.removeEventListener('ended', onEnded);
       audio.removeEventListener('error', onError);
     };
-  }, [destroyHls, loadAndPlay, nextTrack, pushToast, streamResolver]);
+  }, [destroyHls, loadAndPlay, nextTrack, pushToast, recommendations, streamResolver]);
 
-  // Горячие клавиши в приложении (Пробел — пауза, стрелки — перемотка, M — mute)
+  // Горячие клавиши (строго игнорируются в полях ввода и при открытой модалке)
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.code === 'Escape' && isCinemaOpenRef.current) {
+        setCinemaOpen(false);
+        return;
+      }
+
+      const hasOpenModal = Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'));
+      if (hasOpenModal) return;
+
       const target = event.target as HTMLElement | null;
       if (target) {
         const tag = target.tagName;
@@ -577,7 +767,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
   }, [nextTrack, prevTrack, togglePlayPause]);
 
-  // Интеграция с MediaSession API (системный оверлей Windows)
+  // MediaSession API (системный оверлей Windows)
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     if (!currentTrack) {
@@ -586,9 +776,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     const artwork: MediaImage[] = [];
-    if (currentTrack.coverMedium) artwork.push({ src: currentTrack.coverMedium, sizes: '250x250', type: 'image/jpeg' });
-    if (currentTrack.coverLarge) artwork.push({ src: currentTrack.coverLarge, sizes: '500x500', type: 'image/jpeg' });
-    if (currentTrack.coverXl) artwork.push({ src: currentTrack.coverXl, sizes: '1000x1000', type: 'image/jpeg' });
+    const thumb = getTrackThumbUrl(currentTrack);
+    const hq = getTrackHqUrl(currentTrack);
+    if (thumb) artwork.push({ src: thumb, sizes: '250x250', type: 'image/jpeg' });
+    if (hq) artwork.push({ src: hq, sizes: '1000x1000', type: 'image/jpeg' });
 
     navigator.mediaSession.metadata = new MediaMetadata({
       title: currentTrack.title,
@@ -611,6 +802,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       value={{
         currentTrack,
         currentStream,
+        ultraArtworkUrl,
+        isLoadingUltraArt,
         queue,
         queueIndex,
         history,
@@ -622,6 +815,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         shuffle,
         repeat,
         isQueueOpen,
+        isCinemaOpen,
         playTrack,
         playFromQueueIndex,
         addToQueue,
@@ -638,7 +832,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         toggleShuffle,
         cycleRepeat,
         setQueueOpen,
-        toggleQueue
+        toggleQueue,
+        setCinemaOpen
       }}
     >
       {children}

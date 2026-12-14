@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Disc3, Play, User } from 'lucide-react';
-import type { Album, Artist, Track } from '@core';
+import { getAlbumHqUrl, getArtistHqUrl, type Album, type Artist, type Track } from '@core';
 import { getEnalRuntime } from '@providers/bootstrap';
-import { TrackRow } from '../components/TrackRow';
-import { useNavigation } from '../context/NavigationContext';
-import { usePlayer } from '../context/PlayerContext';
-import { formatFans } from '../utils/format';
+import { useNavigation } from '../../context/NavigationContext';
+import { usePlayer } from '../../context/PlayerContext';
+import { TrackRow } from '../../shared/TrackRow';
+import { formatFans } from '../../utils/format';
 
 interface ArtistViewProps {
   artistId: string;
@@ -86,11 +86,10 @@ export const ArtistView: React.FC<ArtistViewProps> = ({ artistId }) => {
 
   return (
     <div className="pb-10 space-y-8">
-      {/* Шапка исполнителя */}
       <div className="relative overflow-hidden px-6 pt-8 pb-7 bg-gradient-to-b from-[#10e8a0]/12 via-white/[0.03] to-transparent">
         <div className="flex flex-col sm:flex-row items-center sm:items-end gap-6">
           <img
-            src={artist.pictureXl || artist.pictureLarge || artist.pictureMedium}
+            src={getArtistHqUrl(artist)}
             alt={artist.name}
             className="w-40 h-40 sm:w-48 sm:h-48 rounded-full object-cover shadow-[0_20px_60px_rgba(0,0,0,0.7)] shrink-0 border-2 border-white/10"
           />
@@ -123,7 +122,6 @@ export const ArtistView: React.FC<ArtistViewProps> = ({ artistId }) => {
         </div>
       </div>
 
-      {/* Популярные треки */}
       <section className="px-6">
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-xl font-bold text-white">Популярные треки</h2>
@@ -150,35 +148,37 @@ export const ArtistView: React.FC<ArtistViewProps> = ({ artistId }) => {
         </div>
       </section>
 
-      {/* Дискография */}
       {albums.length > 0 && (
         <section className="px-6">
           <h2 className="text-xl font-bold text-white mb-4">Дискография</h2>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-            {albums.map((album) => (
-              <div
-                key={album.id}
-                onClick={() => navigate({ view: 'album', albumId: album.id })}
-                className="group p-3 rounded-2xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.04] transition-all cursor-pointer"
-              >
-                <div className="aspect-square rounded-xl overflow-hidden bg-zinc-800 mb-3 shadow-lg flex items-center justify-center">
-                  {album.coverLarge || album.coverMedium ? (
-                    <img
-                      src={album.coverLarge || album.coverMedium}
-                      alt={album.title}
-                      loading="lazy"
-                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform"
-                    />
-                  ) : (
-                    <Disc3 className="w-8 h-8 text-zinc-600" />
-                  )}
+            {albums.map((album) => {
+              const cover = getAlbumHqUrl(album);
+              return (
+                <div
+                  key={album.id}
+                  onClick={() => navigate({ view: 'album', albumId: album.id })}
+                  className="group p-3 rounded-2xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.04] transition-all cursor-pointer"
+                >
+                  <div className="aspect-square rounded-xl overflow-hidden bg-zinc-800 mb-3 shadow-lg flex items-center justify-center">
+                    {cover ? (
+                      <img
+                        src={cover}
+                        alt={album.title}
+                        loading="lazy"
+                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform"
+                      />
+                    ) : (
+                      <Disc3 className="w-8 h-8 text-zinc-600" />
+                    )}
+                  </div>
+                  <div className="text-sm font-semibold text-white truncate">{album.title}</div>
+                  <div className="text-xs text-zinc-400 mt-0.5">
+                    {album.releaseDate ? album.releaseDate.slice(0, 4) : 'Альбом'}
+                  </div>
                 </div>
-                <div className="text-sm font-semibold text-white truncate">{album.title}</div>
-                <div className="text-xs text-zinc-400 mt-0.5">
-                  {album.releaseDate ? album.releaseDate.slice(0, 4) : 'Альбом'}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}

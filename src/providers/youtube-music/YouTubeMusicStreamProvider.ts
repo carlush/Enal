@@ -9,13 +9,13 @@ import {
 
 export const YOUTUBE_MUSIC_MANIFEST: PluginManifest = {
   id: 'com.enal.provider.ytmusic',
-  name: 'YouTube Music InnerTube',
+  name: 'YouTube Music (yt-dlp)',
   version: '0.1.1',
   description:
-    'Подбор точного аудиопотока по названию, артисту и длительности через InnerTube API (приоритет Official Audio / Topic).',
+    'Поиск чистого аудиопотока максимального качества (Opus / WebM / AAC) через yt-dlp без видеопотоков с учётом длительности и Official Audio / Topic.',
   author: 'Enal Core',
   capabilities: ['audio-stream'],
-  platforms: ['desktop', 'android'],
+  platforms: ['desktop'],
   priority: 100,
   builtin: true
 };
@@ -31,18 +31,18 @@ export class YouTubeMusicStreamProvider implements AudioStreamProvider {
 
   async resolveStream(track: Track, options?: StreamResolveOptions): Promise<ResolvedStream> {
     const bridge = getPlatformBridge();
-
-    if (!bridge.resolveYoutubeMusicStream) {
-      throw new Error('Текущая платформа не поддерживает встроенный экстрактор YouTube Music.');
+    if (!bridge.resolveAudioWithEngine) {
+      throw new Error('Текущая платформа не поддерживает аудиодвижок yt-dlp.');
     }
 
-    const res = await bridge.resolveYoutubeMusicStream({
+    const res = await bridge.resolveAudioWithEngine({
+      trackId: track.id,
       title: track.title,
       artist: track.artist,
       album: track.album,
       durationSec: track.durationSec,
-      forceRefresh: options?.forceRefresh,
-      preferredVideoId: options?.preferredVideoId
+      source: 'youtube',
+      forceRefresh: options?.forceRefresh
     });
 
     return {
@@ -51,9 +51,13 @@ export class YouTubeMusicStreamProvider implements AudioStreamProvider {
       providerName: this.manifest.name,
       streamUrl: res.streamUrl,
       mimeType: res.mimeType,
-      bitrateKbps: res.bitrateKbps,
+      isHls: res.isHls,
       codec: res.codec,
-      sourceVideoId: res.videoId,
+      codecLabel: res.codecLabel,
+      bitrateKbps: res.bitrateKbps,
+      sampleRateHz: res.sampleRateHz,
+      cacheMode: res.cacheMode,
+      sourceVideoId: res.sourceId,
       matchedTitle: res.matchedTitle,
       matchedArtist: res.matchedArtist,
       matchedDurationSec: res.matchedDurationSec,
@@ -61,7 +65,7 @@ export class YouTubeMusicStreamProvider implements AudioStreamProvider {
       matchLabel: res.matchLabel,
       resolvedAt: Date.now(),
       expiresAt: res.expiresAt,
-      fromCache: false
+      fromCache: res.cacheMode === 'disk-cache'
     };
   }
 }

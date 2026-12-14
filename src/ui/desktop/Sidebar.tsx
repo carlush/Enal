@@ -1,9 +1,18 @@
 import React from 'react';
-import { Blocks, Disc3, Heart, Home, Library, Music2, Search, Settings } from 'lucide-react';
+import {
+  Blocks,
+  Compass,
+  Disc3,
+  Heart,
+  Home,
+  Library,
+  Music2,
+  Settings
+} from 'lucide-react';
 import { getEnalRuntime } from '@providers/bootstrap';
 import { useLibrary } from '../context/LibraryContext';
 import { useNavigation } from '../context/NavigationContext';
-import { EnalLogo } from './EnalLogo';
+import { EnalLogo } from '../shared/EnalLogo';
 
 interface SidebarProps {
   onOpenDonations: () => void;
@@ -25,11 +34,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenDonations }) => {
       onClick: () => navigate({ view: 'home' })
     },
     {
-      id: 'search' as const,
-      label: 'Поиск',
-      icon: Search,
-      active: route.view === 'search',
-      onClick: () => navigate({ view: 'search' })
+      id: 'browse' as const,
+      label: 'Обзор',
+      icon: Compass,
+      active: route.view === 'browse',
+      onClick: () => navigate({ view: 'browse' })
     },
     {
       id: 'library' as const,
@@ -46,13 +55,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenDonations }) => {
       active: route.view === 'plugins',
       badge: activePluginCount,
       onClick: () => navigate({ view: 'plugins' })
-    },
-    {
-      id: 'settings' as const,
-      label: 'Настройки',
-      icon: Settings,
-      active: route.view === 'settings',
-      onClick: () => navigate({ view: 'settings' })
     }
   ];
 
@@ -78,7 +80,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenDonations }) => {
           </span>
         </div>
 
-        {/* Основная навигация */}
+        {/* Основная навигация (без лишней вкладки «Поиск») */}
         <nav className="flex flex-col gap-1" aria-label="Основная навигация">
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -115,7 +117,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenDonations }) => {
           })}
         </nav>
 
-        {/* Быстрый доступ к медиатеке */}
+        {/* Коллекция */}
         <div className="flex-1 min-h-0 flex flex-col border-t border-white/[0.06] pt-3">
           <div className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
             Коллекция
@@ -172,8 +174,21 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenDonations }) => {
         </div>
       </div>
 
-      {/* Кнопка «Поддержать Enal» */}
-      <div className="pt-3 border-t border-white/[0.06]">
+      {/* Нижние кнопки: «Настройки» + «Поддержать Enal» */}
+      <div className="pt-3 border-t border-white/[0.06] flex flex-col gap-1.5">
+        <button
+          type="button"
+          onClick={() => navigate({ view: 'settings' })}
+          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+            route.view === 'settings'
+              ? 'bg-white/[0.1] text-white'
+              : 'text-zinc-400 hover:text-white hover:bg-white/[0.05]'
+          }`}
+        >
+          <Settings className={`w-3.5 h-3.5 ${route.view === 'settings' ? 'text-[#10e8a0]' : ''}`} />
+          Настройки
+        </button>
+
         <button
           type="button"
           onClick={onOpenDonations}

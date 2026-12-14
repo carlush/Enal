@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Disc3, Loader2, Play, Search, Sparkles } from 'lucide-react';
-import type { SearchResults } from '@core';
+import { getAlbumHqUrl, getArtistHqUrl, getTrackHqUrl, type SearchResults } from '@core';
 import { getEnalRuntime } from '@providers/bootstrap';
-import { TrackRow } from '../components/TrackRow';
-import { useNavigation } from '../context/NavigationContext';
-import { usePlayer } from '../context/PlayerContext';
+import { useNavigation } from '../../context/NavigationContext';
+import { usePlayer } from '../../context/PlayerContext';
+import { TrackRow } from '../../shared/TrackRow';
 
 type SearchTab = 'all' | 'tracks' | 'artists' | 'albums';
 
@@ -82,7 +82,7 @@ export const SearchView: React.FC = () => {
             <div>
               <h1 className="text-xl font-bold text-white">Живой поиск музыки</h1>
               <p className="text-xs text-zinc-400 mt-0.5">
-                Введите название трека, артиста или альбома в строку поиска выше
+                Введите название трека, артиста или альбома в строку поиска выше (Ctrl+K)
               </p>
             </div>
           </div>
@@ -124,7 +124,6 @@ export const SearchView: React.FC = () => {
 
   return (
     <div className="p-6 pb-10 space-y-6">
-      {/* Фильтры */}
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div className="flex items-center gap-2">
           {tabs.map((t) => (
@@ -169,7 +168,6 @@ export const SearchView: React.FC = () => {
 
       {results && hasAnyResults && (
         <div className="space-y-8">
-          {/* Лучший результат + Треки */}
           {(tab === 'all' || tab === 'tracks') && results.tracks.length > 0 && (
             <div className={tab === 'all' && topTrack ? 'grid lg:grid-cols-[320px_1fr] gap-6' : ''}>
               {tab === 'all' && topTrack && (
@@ -180,7 +178,7 @@ export const SearchView: React.FC = () => {
                     className="group relative p-5 rounded-2xl bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.07] transition-all cursor-pointer"
                   >
                     <img
-                      src={topTrack.coverLarge || topTrack.coverMedium}
+                      src={getTrackHqUrl(topTrack)}
                       alt={topTrack.title}
                       className="w-24 h-24 rounded-xl object-cover shadow-lg"
                     />
@@ -226,7 +224,6 @@ export const SearchView: React.FC = () => {
             </div>
           )}
 
-          {/* Артисты */}
           {(tab === 'all' || tab === 'artists') && results.artists.length > 0 && (
             <section>
               <h2 className="text-lg font-bold text-white mb-3">Исполнители</h2>
@@ -239,7 +236,7 @@ export const SearchView: React.FC = () => {
                   >
                     <div className="aspect-square rounded-full overflow-hidden bg-zinc-800 mb-3 shadow-lg">
                       <img
-                        src={artist.pictureLarge || artist.pictureMedium}
+                        src={getArtistHqUrl(artist)}
                         alt={artist.name}
                         loading="lazy"
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform"
@@ -253,7 +250,6 @@ export const SearchView: React.FC = () => {
             </section>
           )}
 
-          {/* Альбомы */}
           {(tab === 'all' || tab === 'albums') && results.albums.length > 0 && (
             <section>
               <h2 className="text-lg font-bold text-white mb-3">Альбомы</h2>
@@ -266,7 +262,7 @@ export const SearchView: React.FC = () => {
                   >
                     <div className="aspect-square rounded-xl overflow-hidden bg-zinc-800 mb-3 shadow-lg">
                       <img
-                        src={album.coverLarge || album.coverMedium}
+                        src={getAlbumHqUrl(album)}
                         alt={album.title}
                         loading="lazy"
                         className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform"

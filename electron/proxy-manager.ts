@@ -1,76 +1,121 @@
 import { app, session } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ProxySettings } from '../src/core/types';
+import type {
+  AppSettings,
+  AudioQualityMode,
+  BrowserCookieSource,
+  DspPresetId,
+  ProxySettings
+} from '../src/core/types';
 
-const DEFAULT_PROXY_SETTINGS: ProxySettings = {
-  mode: 'system',
-  customUrl: ''
+export const DEFAULT_APP_SETTINGS: AppSettings = {
+  proxy: {
+    mode: 'system',
+    customUrl: ''
+  },
+  browserCookies: 'off',
+  audioQuality: 'max-opus',
+  dspPreset: 'direct'
 };
 
 function getSettingsFilePath(): string {
   return path.join(app.getPath('userData'), 'enal-settings.json');
 }
 
-export function loadProxySettings(): ProxySettings {
+function normalizeProxy(raw?: Partial<ProxySettings>): ProxySettings {
+  const mode =
+    raw?.mode === 'system' || raw?.mode === 'direct' || raw?.mode === 'custom'
+      ? raw.mode
+      : 'system';
+  return {
+    mode,
+    customUrl: typeof raw?.customUrl === 'string' ? raw.customUrl.trim() : ''
+  };
+}
+
+function normalizeCookies(val: unknown): BrowserCookieSource {
+  return val === 'firefox' || val === 'chrome' || val === 'edge' ? val : 'off';
+}
+
+function normalizeQuality(val: unknown): AudioQualityMode {
+  return val === 'economy' ? 'economy' : 'max-opus';
+}
+
+function normalizeDsp(val: unknown): DspPresetId {
+  return val === 'hifi' || val === 'bass' || val === 'vocal' ? val : 'direct';
+}
+
+export function loadAppSettings(): AppSettings {
   try {
     const filePath = getSettingsFilePath();
-    if (!fs.existsSync(filePath)) return { ...DEFAULT_PROXY_SETTINGS };
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Partial<ProxySettings>;
-    const mode =
-      parsed.mode === 'system' || parsed.mode === 'direct' || parsed.mode === 'custom'
-        ? parsed.mode
-        : 'system';
+    if (!fs.existsSync(filePath)) return { ...DEFAULT_APP_SETTINGS, proxy: { ...DEFAULT_APP_SETTINGS.proxy } };
+
+    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, unknown>;
+    // Поддержка миграции со старого формата v0.1.1 ({ mode, customUrl })
+    const proxyRaw =
+      raw.proxy && typeof raw.proxy === 'object'
+        ? (raw.proxy as Partial<ProxySettings>)
+        : ({ mode: raw.mode, customUrl: raw.customUrl } as Partial<ProxySettings>);
+
     return {
-      mode,
-      customUrl: typeof parsed.customUrl === 'string' ? parsed.customUrl.trim() : ''
+      proxy: normalizeProxy(proxyRaw),
+      browserCookies: normalizeCookies(raw.browserCookies),
+      audioQuality: normalizeQuality(raw.audioQuality),
+      dspPreset: normalizeDsp(raw.dspPreset)
     };
   } catch {
-    return { ...DEFAULT_PROXY_SETTINGS };
+    return { ...DEFAULT_APP_SETTINGS, proxy: { ...DEFAULT_APP_SETTINGS.proxy } };
   }
 }
 
-export function validateAndNormalizeProxySettings(settings: ProxySettings): ProxySettings {
-  const mode = settings.mode;
-  const customUrl = (settings.customUrl ?? '').trim();
+export function validateAppSettings(settings: AppSettings): AppSettings {
+  const proxy = normalizeProxy(settings.proxy);
 
-  if (mode === 'custom') {
-    if (!customUrl) {
-      throw new Error('Укажите адрес прокси (например, http://127.0.0.1:7890 или socks5://127.0.0.1:1080)');
+  if (proxy.mode === 'custom') {
+    if (!proxy.customUrl) {
+      throw new Error(
+        'Укажите адрес прокси (например, http://127.0.0.1:7890 или socks5://127.0.0.1:1080)'
+      );
     }
     let parsed: URL;
     try {
-      parsed = new URL(customUrl);
+      parsed = new URL(proxy.customUrl);
     } catch {
-      throw new Error(`Некорректный адрес прокси: «${customUrl}»`);
+      throw new Error(`Некорректный адрес прокси: «${proxy.customUrl}»`);
     }
     const allowedProtocols = new Set(['http:', 'https:', 'socks:', 'socks4:', 'socks5:']);
     if (!allowedProtocols.has(parsed.protocol) || !parsed.hostname) {
       throw new Error('Поддерживаются только http://, https:// и socks5:// прокси с указанием порта');
     }
-    return { mode: 'custom', customUrl: parsed.toString().replace(/\/$/, '') };
+    proxy.customUrl = parsed.toString().replace(/\/$/, '');
   }
 
-  return { mode, customUrl };
+  return {
+    proxy,
+    browserCookies: normalizeCookies(settings.browserCookies),
+    audioQuality: normalizeQuality(settings.audioQuality),
+    dspPreset: normalizeDsp(settings.dspPreset)
+  };
 }
 
-export function saveProxySettings(settings: ProxySettings): void {
+export function saveAppSettings(settings: AppSettings): void {
   const filePath = getSettingsFilePath();
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, JSON.stringify(settings, null, 2), 'utf8');
 }
 
-export async function applyProxySettings(rawSettings: ProxySettings): Promise<ProxySettings> {
-  const normalized = validateAndNormalizeProxySettings(rawSettings);
+export async function applyAppSettings(rawSettings: AppSettings): Promise<AppSettings> {
+  const normalized = validateAppSettings(rawSettings);
 
-  if (normalized.mode === 'system') {
+  if (normalized.proxy.mode === 'system') {
     await session.defaultSession.setProxy({ mode: 'system' });
-  } else if (normalized.mode === 'direct') {
+  } else if (normalized.proxy.mode === 'direct') {
     await session.defaultSession.setProxy({ mode: 'direct' });
   } else {
     await session.defaultSession.setProxy({
       mode: 'fixed_servers',
-      proxyRules: normalized.customUrl,
+      proxyRules: normalized.proxy.customUrl,
       proxyBypassRules: '127.0.0.1,localhost,<local>'
     });
   }
@@ -78,9 +123,47 @@ export async function applyProxySettings(rawSettings: ProxySettings): Promise<Pr
   try {
     await session.defaultSession.closeAllConnections();
   } catch {
-    // Игнорируем, если активных соединений нет
+    // Ignore when no active sockets exist
   }
 
-  saveProxySettings(normalized);
+  saveAppSettings(normalized);
   return normalized;
+}
+
+/**
+ * Разрешает реальный URL прокси для передачи в аргумент yt-dlp (--proxy).
+ * Возвращает:
+ *  - string (например "http://127.0.0.1:7890" или "socks5://127.0.0.1:1080")
+ *  - "" при режиме direct (явно отключает env-прокси в yt-dlp)
+ *  - null если система подключается напрямую (DIRECT)
+ */
+export async function resolveProxyForYtDlp(
+  settings: AppSettings,
+  targetUrl = 'https://www.youtube.com'
+): Promise<string | null> {
+  if (settings.proxy.mode === 'direct') {
+    return '';
+  }
+  if (settings.proxy.mode === 'custom' && settings.proxy.customUrl) {
+    return settings.proxy.customUrl;
+  }
+
+  try {
+    const resolved = await session.defaultSession.resolveProxy(targetUrl);
+    // Формат Chromium PAC: "PROXY 127.0.0.1:7890; DIRECT" или "SOCKS5 127.0.0.1:1080"
+    const firstHop = resolved.split(';')[0]?.trim();
+    if (!firstHop || firstHop.toUpperCase() === 'DIRECT') {
+      return null;
+    }
+    const [scheme, hostPort] = firstHop.split(/\s+/);
+    if (!hostPort) return null;
+    const upper = scheme.toUpperCase();
+    if (upper === 'PROXY' || upper === 'HTTP') return `http://${hostPort}`;
+    if (upper === 'HTTPS') return `https://${hostPort}`;
+    if (upper === 'SOCKS5') return `socks5://${hostPort}`;
+    if (upper === 'SOCKS4' || upper === 'SOCKS') return `socks4://${hostPort}`;
+  } catch {
+    // Fallback to null
+  }
+  return null;
 }

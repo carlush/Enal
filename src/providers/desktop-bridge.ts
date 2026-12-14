@@ -1,14 +1,13 @@
 import type {
+  AppSettings,
+  DiagnosticsReport,
+  EngineStatus,
   HttpRequestOptions,
   HttpResponse,
   MediaKeyAction,
   PlatformBridge,
-  ProxySettings,
-  ProxyTestResult,
-  SoundCloudResolveRequest,
-  SoundCloudResolveResponse,
-  YtmResolveRequest,
-  YtmResolveResponse
+  YtDlpResolveRequest,
+  YtDlpResolveResponse
 } from '@core';
 
 declare global {
@@ -16,12 +15,14 @@ declare global {
     enalNative?: {
       platform: 'desktop';
       httpRequest<T = unknown>(url: string, options?: HttpRequestOptions): Promise<HttpResponse<T>>;
-      resolveYoutubeMusicStream(req: YtmResolveRequest): Promise<YtmResolveResponse>;
-      resolveSoundCloudStream(req: SoundCloudResolveRequest): Promise<SoundCloudResolveResponse>;
-      toPlayableUrl?(streamUrl: string): string;
-      getProxySettings(): Promise<ProxySettings>;
-      setProxySettings(settings: ProxySettings): Promise<ProxySettings>;
-      testYoutubeMusicConnection(): Promise<ProxyTestResult>;
+      resolveAudioWithEngine(req: YtDlpResolveRequest): Promise<YtDlpResolveResponse>;
+      getSettings(): Promise<AppSettings>;
+      saveSettings(settings: AppSettings): Promise<AppSettings>;
+      getEngineStatus(): Promise<EngineStatus>;
+      updateAudioEngine(): Promise<EngineStatus>;
+      clearAudioDiskCache(): Promise<EngineStatus>;
+      runDiagnostics(): Promise<DiagnosticsReport>;
+      onEngineStatus(callback: (status: EngineStatus) => void): () => void;
       openExternal(url: string): Promise<void>;
       getAppVersion(): Promise<string>;
       onMediaKey(callback: (action: MediaKeyAction) => void): () => void;
@@ -45,22 +46,23 @@ export function createDesktopOrWebBridge(): PlatformBridge {
         native.httpRequest<T>(url, options).catch((e) => {
           throw cleanIpcError(e);
         }),
-      resolveYoutubeMusicStream: (req) =>
-        native.resolveYoutubeMusicStream(req).catch((e) => {
+      resolveAudioWithEngine: (req) =>
+        native.resolveAudioWithEngine(req).catch((e) => {
           throw cleanIpcError(e);
         }),
-      resolveSoundCloudStream: (req) =>
-        native.resolveSoundCloudStream(req).catch((e) => {
+      getSettings: () => native.getSettings(),
+      saveSettings: (settings) =>
+        native.saveSettings(settings).catch((e) => {
           throw cleanIpcError(e);
         }),
-      toPlayableUrl: (streamUrl) =>
-        native.toPlayableUrl ? native.toPlayableUrl(streamUrl) : streamUrl,
-      getProxySettings: () => native.getProxySettings(),
-      setProxySettings: (settings) =>
-        native.setProxySettings(settings).catch((e) => {
+      getEngineStatus: () => native.getEngineStatus(),
+      updateAudioEngine: () =>
+        native.updateAudioEngine().catch((e) => {
           throw cleanIpcError(e);
         }),
-      testYoutubeMusicConnection: () => native.testYoutubeMusicConnection(),
+      clearAudioDiskCache: () => native.clearAudioDiskCache(),
+      runDiagnostics: () => native.runDiagnostics(),
+      onEngineStatus: (handler) => native.onEngineStatus(handler),
       openExternal: (url) => native.openExternal(url),
       getAppVersion: () => native.getAppVersion(),
       onMediaKey: (handler) => native.onMediaKey(handler)

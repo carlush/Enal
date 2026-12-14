@@ -1,6 +1,7 @@
 import type {
   AudioStreamProvider,
   DspPlugin,
+  IntegrationPlugin,
   MetadataProvider,
   PluginCapability,
   PluginManifest
@@ -8,7 +9,7 @@ import type {
 
 export type PluginStatus = 'active' | 'disabled' | 'error';
 
-export type RegisteredPluginKind = 'metadata' | 'audio-stream' | 'dsp';
+export type RegisteredPluginKind = 'metadata' | 'audio-stream' | 'dsp' | 'integration';
 
 export interface RegisteredPlugin {
   kind: RegisteredPluginKind;
@@ -17,7 +18,7 @@ export interface RegisteredPlugin {
   status: PluginStatus;
   errorMessage?: string;
   registeredAt: number;
-  instance: MetadataProvider | AudioStreamProvider | DspPlugin;
+  instance: MetadataProvider | AudioStreamProvider | DspPlugin | IntegrationPlugin;
 }
 
 export class PluginRegistry {
@@ -36,10 +37,14 @@ export class PluginRegistry {
     this.register('dsp', plugin.manifest, plugin, options?.enabled ?? true);
   }
 
+  registerIntegrationPlugin(plugin: IntegrationPlugin, options?: { enabled?: boolean }): void {
+    this.register('integration', plugin.manifest, plugin, options?.enabled ?? true);
+  }
+
   private register(
     kind: RegisteredPluginKind,
     manifest: PluginManifest,
-    instance: MetadataProvider | AudioStreamProvider | DspPlugin,
+    instance: MetadataProvider | AudioStreamProvider | DspPlugin | IntegrationPlugin,
     enabled: boolean
   ): void {
     this.plugins.set(manifest.id, {

@@ -2,13 +2,14 @@ import type {
   Album,
   Artist,
   ChartData,
+  Genre,
   Playlist,
   ResolvedStream,
   SearchResults,
   Track
 } from './types';
 
-export type PluginCapability = 'metadata' | 'audio-stream' | 'dsp' | 'lyrics' | 'scrobbler';
+export type PluginCapability = 'metadata' | 'audio-stream' | 'dsp' | 'integration' | 'lyrics';
 
 export type PluginTargetPlatform = 'desktop' | 'android' | 'web';
 
@@ -43,6 +44,10 @@ export interface MetadataProvider {
   getArtist(artistId: string): Promise<Artist>;
   getArtistTopTracks(artistId: string, limit?: number): Promise<Track[]>;
   getArtistAlbums(artistId: string, limit?: number): Promise<Album[]>;
+  getArtistRelated(artistId: string, limit?: number): Promise<Artist[]>;
+  getArtistRadio(artistId: string, limit?: number): Promise<Track[]>;
+  getGenres(): Promise<Genre[]>;
+  getGenrePlaylists(genreId: string, genreName?: string): Promise<Playlist[]>;
   getPlaylist(playlistId: string): Promise<Playlist>;
 }
 
@@ -54,10 +59,6 @@ export interface AudioStreamProvider {
   resolveStream(track: Track, options?: StreamResolveOptions): Promise<ResolvedStream>;
 }
 
-/**
- * Задел под будущие DSP-плагины (эквалайзер, нормализация громкости, crossfeed).
- * Подключается к Web Audio API / Android AudioEffect без изменений в ядре.
- */
 export interface DspPlugin {
   readonly id: string;
   readonly manifest: PluginManifest;
@@ -71,4 +72,9 @@ export interface DspPlugin {
     unit?: string;
   }>;
   createNode?(context: AudioContext): AudioNode;
+}
+
+export interface IntegrationPlugin {
+  readonly id: string;
+  readonly manifest: PluginManifest;
 }

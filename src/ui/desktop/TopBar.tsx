@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
-import { ChevronLeft, ChevronRight, Radio, Search, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, Radio, Search, X } from 'lucide-react';
 import { useNavigation } from '../context/NavigationContext';
+import { useSettings } from '../context/SettingsContext';
 
 export const TopBar: React.FC = () => {
   const {
@@ -14,6 +15,7 @@ export const TopBar: React.FC = () => {
     canGoForward
   } = useNavigation();
 
+  const { engineStatus } = useSettings();
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -36,10 +38,13 @@ export const TopBar: React.FC = () => {
   };
 
   return (
-    <header className="h-16 shrink-0 px-6 flex items-center justify-between gap-4 border-b border-white/[0.05] bg-[#0d0d14]/85 backdrop-blur-md">
-      <div className="flex items-center gap-3 flex-1 max-w-2xl">
+    <header
+      data-testid="topbar"
+      className="h-16 shrink-0 px-6 flex items-center justify-between gap-4 border-b border-white/[0.05] bg-[#0d0d14]/90 backdrop-blur-md z-20"
+    >
+      <div className="flex items-center gap-3 flex-1 min-w-0 max-w-2xl">
         {/* Навигация Вперёд / Назад */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={goBack}
@@ -68,8 +73,8 @@ export const TopBar: React.FC = () => {
           </button>
         </div>
 
-        {/* Живой поиск */}
-        <div className="relative flex-1 max-w-md">
+        {/* Единая верхняя строка живого поиска */}
+        <div className="relative flex-1 min-w-0 max-w-md">
           <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             ref={inputRef}
@@ -101,16 +106,25 @@ export const TopBar: React.FC = () => {
         </div>
       </div>
 
-      {/* Индикатор активного стека провайдеров */}
-      <button
-        type="button"
-        onClick={() => navigate({ view: 'plugins' })}
-        title="Открыть реестр провайдеров и плагинов"
-        className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.07] text-[11px] text-zinc-300 transition-colors cursor-pointer"
-      >
-        <Radio className="w-3.5 h-3.5 text-[#10e8a0]" />
-        <span>Deezer · YTM / SoundCloud</span>
-      </button>
+      {/* Индикатор правого верхнего угла (всегда остаётся в шапке поверх области контента) */}
+      <div data-testid="topbar-status" className="shrink-0 flex items-center gap-2">
+        {engineStatus.downloading ? (
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#10e8a0]/15 border border-[#10e8a0]/30 text-[11px] text-[#10e8a0] font-medium">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            <span>{engineStatus.statusText ?? 'Подготовка аудиодвижка...'}</span>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => navigate({ view: 'plugins' })}
+            title="Открыть реестр провайдеров и плагинов"
+            className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.07] text-[11px] text-zinc-300 transition-colors cursor-pointer"
+          >
+            <Radio className="w-3.5 h-3.5 text-[#10e8a0]" />
+            <span className="whitespace-nowrap">Deezer · yt-dlp</span>
+          </button>
+        )}
+      </div>
     </header>
   );
 };

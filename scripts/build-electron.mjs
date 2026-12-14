@@ -15,7 +15,7 @@ export async function buildElectron() {
       format: 'esm',
       target: 'node22',
       sourcemap: true,
-      external: ['electron', 'youtubei.js']
+      external: ['electron']
     }),
     build({
       entryPoints: ['electron/preload.ts'],

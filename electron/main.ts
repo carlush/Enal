@@ -3,29 +3,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
+  AppSettings,
   HttpRequestOptions,
   HttpResponse,
   MediaKeyAction,
-  ProxySettings,
-  SoundCloudResolveRequest,
-  YtmResolveRequest
+  YtDlpResolveRequest
 } from '../src/core/types';
 import { electronFetch, formatNetworkError } from './net-fetch';
-import { applyProxySettings, loadProxySettings } from './proxy-manager';
-import { resetSoundCloudSession, resolveSoundCloudStream } from './soundcloud-extractor';
+import { applyAppSettings, loadAppSettings } from './proxy-manager';
 import { LocalAudioStreamProxy } from './stream-proxy';
-import {
-  configureYtmCacheDir,
-  resetYoutubeMusicSession,
-  resolveYoutubeMusicStream,
-  testYoutubeMusicConnection
-} from './ytm-extractor';
+import { YtDlpEngine } from './ytdlp-engine';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(__dirname, '..');
 
 let mainWindow: BrowserWindow | null = null;
-const streamProxy = new LocalAudioStreamProxy();
+const ytdlpEngine = new YtDlpEngine();
+const streamProxy = new LocalAudioStreamProxy(ytdlpEngine);
 
 function resolveIconPath(): string | undefined {
   const candidate = path.join(APP_ROOT, 'resources', 'icon.png');
@@ -84,7 +78,8 @@ function setupMediaCorsBypass(): void {
         '*://*.googlevideo.com/*',
         '*://*.dzcdn.net/*',
         '*://*.sndcdn.com/*',
-        '*://*.soundcloud.cloud/*'
+        '*://*.soundcloud.cloud/*',
+        '*://*.mzstatic.com/*'
       ]
     },
     (details, callback) => {
@@ -97,6 +92,12 @@ function setupMediaCorsBypass(): void {
 }
 
 function registerIpcHandlers(): void {
+  ytdlpEngine.onStatus((status) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('enal:engine-status', status);
+    }
+  });
+
   ipcMain.handle(
     'enal:http-request',
     async (_event, rawUrl: string, options?: HttpRequestOptions): Promise<HttpResponse> => {
@@ -153,27 +154,43 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('enal:ytm-resolve', async (_event, req: YtmResolveRequest) => {
-    return resolveYoutubeMusicStream(req);
+  ipcMain.handle('enal:ytdlp-resolve', async (_event, req: YtDlpResolveRequest) => {
+    return ytdlpEngine.resolveStream(req);
   });
 
-  ipcMain.handle('enal:sc-resolve', async (_event, req: SoundCloudResolveRequest) => {
-    return resolveSoundCloudStream(req);
+  ipcMain.handle('enal:get-settings', () => {
+    return loadAppSettings();
   });
 
-  ipcMain.handle('enal:get-proxy-settings', () => {
-    return loadProxySettings();
-  });
-
-  ipcMain.handle('enal:set-proxy-settings', async (_event, settings: ProxySettings) => {
-    const applied = await applyProxySettings(settings);
-    resetYoutubeMusicSession();
-    resetSoundCloudSession();
+  ipcMain.handle('enal:save-settings', async (_event, settings: AppSettings) => {
+    const prev = loadAppSettings();
+    const applied = await applyAppSettings(settings);
+    if (
+      prev.proxy.mode !== applied.proxy.mode ||
+      prev.proxy.customUrl !== applied.proxy.customUrl ||
+      prev.audioQuality !== applied.audioQuality
+    ) {
+      streamProxy.clearMemoryEntries();
+    }
     return applied;
   });
 
-  ipcMain.handle('enal:test-ytm-connection', async () => {
-    return testYoutubeMusicConnection();
+  ipcMain.handle('enal:engine-status-get', async () => {
+    return ytdlpEngine.getStatus();
+  });
+
+  ipcMain.handle('enal:engine-update', async () => {
+    return ytdlpEngine.updateBinary();
+  });
+
+  ipcMain.handle('enal:audio-cache-clear', () => {
+    streamProxy.clearMemoryEntries();
+    return ytdlpEngine.clearDiskCache();
+  });
+
+  ipcMain.handle('enal:run-diagnostics', async () => {
+    const settings = loadAppSettings();
+    return ytdlpEngine.runDiagnostics(settings);
   });
 
   ipcMain.handle('enal:open-external', async (_event, rawUrl: string) => {
@@ -185,10 +202,6 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('enal:app-version', () => app.getVersion());
-
-  ipcMain.on('enal:get-proxy-url-sync', (event) => {
-    event.returnValue = streamProxy.getBaseUrl();
-  });
 }
 
 function registerMediaShortcuts(): void {
@@ -225,17 +238,21 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady().then(async () => {
     app.setAppUserModelId('com.enal.music');
-    configureYtmCacheDir(path.join(app.getPath('userData'), 'yt-cache'));
     try {
-      await applyProxySettings(loadProxySettings());
+      await applyAppSettings(loadAppSettings());
     } catch (err) {
-      console.error('[enal] Failed to apply saved proxy settings:', formatNetworkError(err));
+      console.error('[enal] Failed to apply saved settings:', formatNetworkError(err));
     }
     await streamProxy.start();
     setupMediaCorsBypass();
     registerIpcHandlers();
     createWindow();
     registerMediaShortcuts();
+
+    // Фоновая подготовка yt-dlp при старте, чтобы первый трек включался быстрее
+    void ytdlpEngine.ensureBinary().catch((err) => {
+      console.warn('[enal] Deferred yt-dlp check failed:', formatNetworkError(err));
+    });
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {

@@ -3,6 +3,7 @@ import {
   Heart,
   ListMusic,
   Loader2,
+  Maximize2,
   Pause,
   Play,
   Repeat,
@@ -14,10 +15,12 @@ import {
   Volume2,
   VolumeX
 } from 'lucide-react';
+import { getTrackThumbUrl } from '@core';
 import { useLibrary } from '../context/LibraryContext';
 import { useNavigation } from '../context/NavigationContext';
 import { usePlayer } from '../context/PlayerContext';
-import { formatTime } from '../utils/format';
+import { useSettings } from '../context/SettingsContext';
+import { formatSampleRate, formatTime } from '../utils/format';
 
 export const PlayerBar: React.FC = () => {
   const {
@@ -41,9 +44,11 @@ export const PlayerBar: React.FC = () => {
     toggleMute,
     toggleShuffle,
     cycleRepeat,
-    toggleQueue
+    toggleQueue,
+    setCinemaOpen
   } = usePlayer();
 
+  const { engineStatus } = useSettings();
   const { isLiked, toggleLike } = useLibrary();
   const { navigate } = useNavigation();
 
@@ -64,32 +69,50 @@ export const PlayerBar: React.FC = () => {
   const VolumeIcon =
     effectiveVolume === 0 ? VolumeX : effectiveVolume < 0.5 ? Volume1 : Volume2;
 
+  const thumbUrl = currentTrack ? getTrackThumbUrl(currentTrack) : undefined;
+
+  const streamSpecParts: string[] = [];
+  if (currentStream) {
+    streamSpecParts.push(currentStream.matchLabel ?? currentStream.providerName ?? 'YouTube Music');
+    if (currentStream.codecLabel) streamSpecParts.push(currentStream.codecLabel);
+    if (currentStream.bitrateKbps) streamSpecParts.push(`${currentStream.bitrateKbps} kbps`);
+    const khz = formatSampleRate(currentStream.sampleRateHz);
+    if (khz) streamSpecParts.push(khz);
+    if (currentStream.cacheMode === 'disk-cache' || currentStream.fromCache) {
+      streamSpecParts.push('Кэш');
+    }
+  }
+
   return (
     <footer className="h-[88px] shrink-0 bg-[#0b0b11]/95 backdrop-blur-xl border-t border-white/[0.08] px-4 flex items-center justify-between gap-4 z-30">
       {/* Левая часть: текущий трек */}
-      <div className="flex items-center gap-3 w-[28%] min-w-[200px]">
+      <div className="flex items-center gap-3 w-[30%] min-w-[220px]">
         {currentTrack ? (
           <>
-            <div
-              onClick={() =>
-                currentTrack.albumId && navigate({ view: 'album', albumId: currentTrack.albumId })
-              }
-              className={`w-14 h-14 rounded-xl overflow-hidden bg-zinc-800 shrink-0 shadow-lg ${
-                currentTrack.albumId ? 'cursor-pointer hover:opacity-90' : ''
-              }`}
+            <button
+              type="button"
+              onClick={() => setCinemaOpen(true)}
+              title="Открыть полноэкранный режим «Сейчас играет» (Cinema Mode)"
+              className="group relative w-14 h-14 rounded-xl overflow-hidden bg-zinc-800 shrink-0 shadow-lg cursor-pointer"
             >
-              {currentTrack.coverMedium || currentTrack.coverSmall ? (
+              {thumbUrl ? (
                 <img
-                  src={currentTrack.coverMedium || currentTrack.coverSmall}
+                  src={thumbUrl}
                   alt={currentTrack.title}
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                 />
               ) : null}
-            </div>
+              <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                <Maximize2 className="w-4 h-4 text-white" />
+              </div>
+            </button>
 
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold text-white truncate">
+                <span
+                  onClick={() => setCinemaOpen(true)}
+                  className="text-sm font-semibold text-white truncate hover:underline cursor-pointer"
+                >
                   {currentTrack.title}
                 </span>
               </div>
@@ -108,8 +131,10 @@ export const PlayerBar: React.FC = () => {
               </div>
               <div className="mt-1 flex items-center gap-1.5">
                 {status === 'resolving' ? (
-                  <span className="text-[10px] text-[#10e8a0] font-medium">
-                    Поиск аудиопотока...
+                  <span className="text-[10px] text-[#10e8a0] font-medium truncate">
+                    {engineStatus.downloading
+                      ? engineStatus.statusText ?? 'Подготовка аудиодвижка...'
+                      : 'Подбор чистого аудиопотока...'}
                   </span>
                 ) : currentStream ? (
                   <span className="inline-flex items-center gap-1.5 text-[10px] text-zinc-400 truncate">
@@ -120,11 +145,7 @@ export const PlayerBar: React.FC = () => {
                           : 'bg-[#10e8a0]'
                       }`}
                     />
-                    <span className="truncate">
-                      {currentStream.matchLabel ?? currentStream.providerName ?? 'YouTube Music'}
-                      {currentStream.bitrateKbps ? ` · ${currentStream.bitrateKbps} kbps` : ''}
-                      {currentStream.fromCache ? ' · Кэш' : ''}
-                    </span>
+                    <span className="truncate">{streamSpecParts.join(' · ')}</span>
                   </span>
                 ) : status === 'error' ? (
                   <span className="text-[10px] text-rose-400">Ошибка потока</span>
@@ -155,7 +176,7 @@ export const PlayerBar: React.FC = () => {
         )}
       </div>
 
-      {/* Центр: управление и прогресс-бар */}
+      {/* Центр: управление и ползунок перемотки */}
       <div className="flex flex-col items-center gap-1.5 flex-1 max-w-xl">
         <div className="flex items-center gap-4">
           <button
@@ -261,8 +282,18 @@ export const PlayerBar: React.FC = () => {
         </div>
       </div>
 
-      {/* Правая часть: очередь и громкость */}
-      <div className="flex items-center justify-end gap-3 w-[25%] min-w-[170px]">
+      {/* Правая часть: Cinema Mode, очередь и громкость */}
+      <div className="flex items-center justify-end gap-2.5 w-[25%] min-w-[190px]">
+        <button
+          type="button"
+          disabled={!currentTrack}
+          onClick={() => setCinemaOpen(true)}
+          title="Полноэкранный режим «Сейчас играет»"
+          className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+        >
+          <Maximize2 className="w-4 h-4" />
+        </button>
+
         <button
           type="button"
           onClick={toggleQueue}

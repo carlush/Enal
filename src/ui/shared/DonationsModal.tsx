@@ -43,6 +43,9 @@ export const DonationsModal: React.FC<DonationsModalProps> = ({ open, onClose })
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Поддержать Enal"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
       onClick={onClose}
     >
@@ -50,7 +53,6 @@ export const DonationsModal: React.FC<DonationsModalProps> = ({ open, onClose })
         className="relative w-full max-w-lg rounded-2xl bg-[#13131d] border border-white/10 shadow-[0_24px_80px_rgba(0,0,0,0.75)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Декоративное верхнее свечение */}
         <div className="absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-[#10e8a0]/15 via-[#06b6d4]/5 to-transparent pointer-events-none" />
 
         <div className="relative p-6">

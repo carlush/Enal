@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useState } from 'react';
 
 export type AppRoute =
   | { view: 'home' }
+  | { view: 'browse'; genreId?: string; genreName?: string }
   | { view: 'search'; initialQuery?: string }
   | { view: 'library'; tab?: 'liked' | 'playlists' }
   | { view: 'plugins' }
@@ -29,6 +30,7 @@ function routesEqual(a: AppRoute, b: AppRoute): boolean {
   if (a.view === 'artist' && b.view === 'artist') return a.artistId === b.artistId;
   if (a.view === 'playlist' && b.view === 'playlist') return a.playlistId === b.playlistId;
   if (a.view === 'library' && b.view === 'library') return a.tab === b.tab;
+  if (a.view === 'browse' && b.view === 'browse') return a.genreId === b.genreId;
   return true;
 }
 

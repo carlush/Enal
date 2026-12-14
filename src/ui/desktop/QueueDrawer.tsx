@@ -1,8 +1,13 @@
 import React, { useState } from 'react';
 import { ListMusic, Play, Trash2, X } from 'lucide-react';
+import { getTrackThumbUrl } from '@core';
 import { usePlayer } from '../context/PlayerContext';
-import { formatTime } from '../utils/format';
+import { formatSampleRate, formatTime } from '../utils/format';
 
+/**
+ * Боковая панель очереди рендерится в flex-ряду строго под TopBar,
+ * поэтому никогда не перекрывает и не вытесняет правый верхний угол TopBar.
+ */
 export const QueueDrawer: React.FC = () => {
   const {
     isQueueOpen,
@@ -27,9 +32,12 @@ export const QueueDrawer: React.FC = () => {
     .filter(({ idx }) => idx > queueIndex);
 
   return (
-    <aside className="fixed right-0 top-0 bottom-[88px] w-80 sm:w-96 z-40 bg-[#101018]/98 backdrop-blur-xl border-l border-white/[0.08] shadow-2xl flex flex-col">
-      {/* Заголовок */}
-      <div className="h-16 px-4 border-b border-white/[0.07] flex items-center justify-between shrink-0">
+    <aside
+      data-testid="queue-drawer"
+      className="w-80 xl:w-96 shrink-0 bg-[#101018]/98 border-l border-white/[0.08] flex flex-col min-h-0"
+    >
+      {/* Заголовок панели очереди */}
+      <div className="h-14 px-4 border-b border-white/[0.07] flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2">
           <ListMusic className="w-4 h-4 text-[#10e8a0]" />
           <div className="flex items-center gap-1 bg-white/[0.05] p-1 rounded-lg text-xs">
@@ -75,7 +83,7 @@ export const QueueDrawer: React.FC = () => {
                 </div>
                 <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[#10e8a0]/[0.08] border border-[#10e8a0]/20">
                   <img
-                    src={currentTrack.coverMedium || currentTrack.coverSmall}
+                    src={getTrackThumbUrl(currentTrack)}
                     alt={currentTrack.title}
                     className="w-11 h-11 rounded-lg object-cover bg-zinc-800 shrink-0"
                   />
@@ -85,19 +93,24 @@ export const QueueDrawer: React.FC = () => {
                     </div>
                     <div className="text-xs text-zinc-300 truncate">{currentTrack.artist}</div>
                     {currentStream && (
-                      <div className="mt-1 inline-flex items-center gap-1.5 text-[10px] text-zinc-400">
+                      <div className="mt-1 inline-flex items-center gap-1.5 text-[10px] text-zinc-400 truncate max-w-full">
                         <span
-                          className={`w-1.5 h-1.5 rounded-full ${
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                             currentStream.providerId === 'com.enal.provider.soundcloud'
                               ? 'bg-orange-400'
                               : 'bg-[#10e8a0]'
                           }`}
                         />
-                        {currentStream.matchLabel ?? currentStream.providerName ?? 'YouTube Music'}
+                        <span className="truncate">
+                          {currentStream.matchLabel ?? currentStream.providerName ?? 'YouTube Music'}
+                          {currentStream.codecLabel ? ` · ${currentStream.codecLabel}` : ''}
+                          {currentStream.bitrateKbps ? ` · ${currentStream.bitrateKbps} kbps` : ''}
+                          {currentStream.sampleRateHz ? ` · ${formatSampleRate(currentStream.sampleRateHz)}` : ''}
+                        </span>
                       </div>
                     )}
                   </div>
-                  <span className="text-xs text-zinc-400 tabular-nums">
+                  <span className="text-xs text-zinc-400 tabular-nums shrink-0">
                     {formatTime(currentTrack.durationSec)}
                   </span>
                 </div>
@@ -122,7 +135,7 @@ export const QueueDrawer: React.FC = () => {
 
               {upcoming.length === 0 ? (
                 <div className="py-10 text-center text-xs text-zinc-500">
-                  Очередь пуста. Добавьте треки через кнопку «+» или выберите альбом.
+                  Очередь пуста. Добавьте треки через кнопку «+» или выберите плейлист.
                 </div>
               ) : (
                 <div className="space-y-1">
@@ -136,13 +149,11 @@ export const QueueDrawer: React.FC = () => {
                         onClick={() => playFromQueueIndex(idx)}
                         className="relative w-10 h-10 rounded-lg overflow-hidden bg-zinc-800 shrink-0 cursor-pointer"
                       >
-                        {track.coverSmall || track.coverMedium ? (
-                          <img
-                            src={track.coverSmall || track.coverMedium}
-                            alt={track.title}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : null}
+                        <img
+                          src={getTrackThumbUrl(track)}
+                          alt={track.title}
+                          className="w-full h-full object-cover"
+                        />
                         <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
                           <Play className="w-4 h-4 text-white fill-current" />
                         </div>
@@ -189,7 +200,7 @@ export const QueueDrawer: React.FC = () => {
                     className="w-full group flex items-center gap-2.5 p-2 rounded-xl hover:bg-white/[0.06] transition-colors text-left cursor-pointer"
                   >
                     <img
-                      src={track.coverSmall || track.coverMedium}
+                      src={getTrackThumbUrl(track)}
                       alt={track.title}
                       className="w-10 h-10 rounded-lg object-cover bg-zinc-800 shrink-0"
                     />

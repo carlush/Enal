@@ -17,9 +17,17 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const pushToast = useCallback(
-    (toast: Omit<ToastItem, 'id'>, durationMs = 4200) => {
+    (toast: Omit<ToastItem, 'id'>, durationMs = 4500) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
+
+      setToasts((prev) => {
+        // Дедупликация: не спамим одинаковыми тостами подряд
+        const filtered = prev.filter(
+          (item) => !(item.title === toast.title && item.message === toast.message)
+        );
+        return [...filtered.slice(-2), { ...toast, id }];
+      });
+
       if (durationMs > 0) {
         setTimeout(() => {
           dismissToast(id);

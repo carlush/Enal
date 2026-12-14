@@ -3,6 +3,15 @@ export interface ArtistRef {
   name: string;
 }
 
+export interface ArtworkSet {
+  /** 250–500 px: для строк треков, мини-плеера и очереди */
+  thumb?: string;
+  /** 1000–1800 px: для карточек альбомов, плейлистов и шапок */
+  hq?: string;
+  /** 3000–4000 px: для полноэкранного Cinema Mode («Сейчас играет») */
+  ultra?: string;
+}
+
 export interface Track {
   id: string;
   sourceId: string;
@@ -14,6 +23,7 @@ export interface Track {
   album?: string;
   albumId?: string;
   durationSec: number;
+  artwork?: ArtworkSet;
   coverSmall?: string;
   coverMedium?: string;
   coverLarge?: string;
@@ -32,6 +42,7 @@ export interface Album {
   title: string;
   artist: string;
   artistId?: string;
+  artwork?: ArtworkSet;
   coverSmall?: string;
   coverMedium?: string;
   coverLarge?: string;
@@ -57,20 +68,32 @@ export interface Artist {
   albumCount?: number;
 }
 
+export interface Genre {
+  id: string;
+  name: string;
+  pictureSmall?: string;
+  pictureMedium?: string;
+  pictureLarge?: string;
+  pictureXl?: string;
+}
+
 export interface Playlist {
   id: string;
   sourceId: string;
   providerId: string;
   title: string;
   description?: string;
+  reason?: string;
   creator?: string;
   coverSmall?: string;
   coverMedium?: string;
   coverLarge?: string;
   coverXl?: string;
+  collageCovers?: string[];
   trackCount?: number;
   tracks?: Track[];
   isLocal?: boolean;
+  isGenerated?: boolean;
 }
 
 export interface SearchResults {
@@ -93,8 +116,11 @@ export interface ResolvedStream {
   streamUrl: string;
   mimeType: string;
   isHls?: boolean;
-  bitrateKbps?: number;
   codec?: string;
+  codecLabel?: string;
+  bitrateKbps?: number;
+  sampleRateHz?: number;
+  cacheMode?: 'stream' | 'disk-cache';
   sourceVideoId?: string;
   matchedTitle?: string;
   matchedArtist?: string;
@@ -132,40 +158,52 @@ export interface HttpResponse<T = unknown> {
   data: T;
 }
 
-export interface YtmResolveRequest {
+export type ProxyMode = 'system' | 'direct' | 'custom';
+export type BrowserCookieSource = 'off' | 'firefox' | 'chrome' | 'edge';
+export type AudioQualityMode = 'max-opus' | 'economy';
+export type DspPresetId = 'direct' | 'hifi' | 'bass' | 'vocal';
+
+export interface ProxySettings {
+  mode: ProxyMode;
+  customUrl: string;
+}
+
+export interface AppSettings {
+  proxy: ProxySettings;
+  browserCookies: BrowserCookieSource;
+  audioQuality: AudioQualityMode;
+  dspPreset: DspPresetId;
+}
+
+export interface EngineStatus {
+  installed: boolean;
+  downloading: boolean;
+  statusText?: string;
+  path?: string;
+  version?: string;
+  cacheSizeBytes: number;
+  cacheFilesCount: number;
+}
+
+export interface YtDlpResolveRequest {
+  trackId: string;
   title: string;
   artist: string;
   album?: string;
   durationSec: number;
+  source: 'youtube' | 'soundcloud';
   forceRefresh?: boolean;
-  preferredVideoId?: string;
 }
 
-export interface YtmResolveResponse {
+export interface YtDlpResolveResponse {
   streamUrl: string;
   mimeType: string;
-  bitrateKbps?: number;
-  codec?: string;
-  videoId: string;
-  matchedTitle: string;
-  matchedArtist: string;
-  matchedDurationSec: number;
-  matchScore: number;
-  matchLabel: string;
-  expiresAt: number;
-}
-
-export interface SoundCloudResolveRequest {
-  title: string;
-  artist: string;
-  durationSec: number;
-}
-
-export interface SoundCloudResolveResponse {
-  streamUrl: string;
-  mimeType: string;
-  bitrateKbps?: number;
   isHls: boolean;
+  codec: string;
+  codecLabel: string;
+  bitrateKbps?: number;
+  sampleRateHz?: number;
+  cacheMode: 'stream' | 'disk-cache';
   sourceId: string;
   matchedTitle: string;
   matchedArtist: string;
@@ -175,18 +213,22 @@ export interface SoundCloudResolveResponse {
   expiresAt: number;
 }
 
-export type ProxyMode = 'system' | 'direct' | 'custom';
-
-export interface ProxySettings {
-  mode: ProxyMode;
-  customUrl: string;
-}
-
-export interface ProxyTestResult {
+export interface ServiceCheckResult {
   ok: boolean;
   latencyMs: number;
   statusText: string;
   detail?: string;
+}
+
+export interface DiagnosticsReport {
+  checkedAt: string;
+  appVersion: string;
+  engineVersion?: string;
+  proxyMode: ProxyMode;
+  deezer: ServiceCheckResult;
+  youtube: ServiceCheckResult;
+  soundcloud: ServiceCheckResult;
+  logs: string[];
 }
 
 /**
@@ -196,12 +238,15 @@ export interface ProxyTestResult {
 export interface PlatformBridge {
   readonly platform: 'desktop' | 'android' | 'web';
   httpRequest<T = unknown>(url: string, options?: HttpRequestOptions): Promise<HttpResponse<T>>;
-  resolveYoutubeMusicStream?(req: YtmResolveRequest): Promise<YtmResolveResponse>;
-  resolveSoundCloudStream?(req: SoundCloudResolveRequest): Promise<SoundCloudResolveResponse>;
+  resolveAudioWithEngine?(req: YtDlpResolveRequest): Promise<YtDlpResolveResponse>;
   toPlayableUrl?(streamUrl: string): string;
-  getProxySettings?(): Promise<ProxySettings>;
-  setProxySettings?(settings: ProxySettings): Promise<ProxySettings>;
-  testYoutubeMusicConnection?(): Promise<ProxyTestResult>;
+  getSettings?(): Promise<AppSettings>;
+  saveSettings?(settings: AppSettings): Promise<AppSettings>;
+  getEngineStatus?(): Promise<EngineStatus>;
+  updateAudioEngine?(): Promise<EngineStatus>;
+  clearAudioDiskCache?(): Promise<EngineStatus>;
+  runDiagnostics?(): Promise<DiagnosticsReport>;
+  onEngineStatus?(handler: (status: EngineStatus) => void): () => void;
   openExternal(url: string): Promise<void>;
   getAppVersion(): Promise<string>;
   onMediaKey?(handler: (action: MediaKeyAction) => void): () => void;
