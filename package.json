@@ -1,0 +1,80 @@
+{
+  "name": "enal",
+  "productName": "Enal",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Enal — cross-platform music player with modular provider & plugin architecture",
+  "author": "Enal Contributors",
+  "license": "MIT",
+  "main": "dist-electron/main.mjs",
+  "scripts": {
+    "dev": "concurrently -k -n VITE,ELECTRON -c cyan,emerald \"npm:dev:vite\" \"npm:dev:electron\"",
+    "dev:vite": "vite",
+    "dev:electron": "node scripts/dev-electron.mjs",
+    "typecheck": "tsc --noEmit",
+    "build:electron": "node scripts/build-electron.mjs",
+    "build": "tsc --noEmit && vite build && npm run build:electron",
+    "pack:win": "npm run build && electron-builder --win dir",
+    "dist:win": "npm run build && electron-builder --win"
+  },
+  "dependencies": {
+    "lucide-react": "^1.91.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "youtubei.js": "^18.3.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.11",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.5.0",
+    "concurrently": "^10.1.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.25.0",
+    "tailwindcss": "^4.1.11",
+    "typescript": "^5.8.0",
+    "vite": "^6.3.5",
+    "wait-on": "^9.5.1"
+  },
+  "build": {
+    "appId": "com.enal.music",
+    "productName": "Enal",
+    "copyright": "Copyright © 2026 Enal",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "resources/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "resources/icon.png",
+      "artifactName": "Enal-${version}-win-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Enal"
+    }
+  }
+}

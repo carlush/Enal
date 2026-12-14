@@ -1,0 +1,104 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --enal-bg: #09090d;
+    --enal-surface: #111118;
+    --enal-card: #171722;
+    --enal-accent: #10e8a0;
+    --enal-accent-2: #06b6d4;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--enal-bg);
+    color: #f4f4f5;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    user-select: none;
+  }
+
+  input,
+  textarea {
+    user-select: text;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+input[type='range'].enal-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range'].enal-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+}
+
+input[type='range'].enal-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 12px;
+  width: 12px;
+  border-radius: 9999px;
+  background: #ffffff;
+  margin-top: -4px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+input[type='range'].enal-slider:hover::-webkit-slider-thumb,
+input[type='range'].enal-slider:focus::-webkit-slider-thumb {
+  opacity: 1;
+  transform: scale(1.1);
+}
+
+@keyframes enalEq1 {
+  0%, 100% { height: 30%; }
+  50% { height: 95%; }
+}
+
+@keyframes enalEq2 {
+  0%, 100% { height: 85%; }
+  50% { height: 25%; }
+}
+
+@keyframes enalEq3 {
+  0%, 100% { height: 50%; }
+  50% { height: 100%; }
+}
+
+.enal-eq-bar-1 {
+  animation: enalEq1 0.85s ease-in-out infinite;
+}
+
+.enal-eq-bar-2 {
+  animation: enalEq2 0.7s ease-in-out infinite;
+}
+
+.enal-eq-bar-3 {
+  animation: enalEq3 0.95s ease-in-out infinite;
+}
