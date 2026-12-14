@@ -8,6 +8,7 @@ export const QueueDrawer: React.FC = () => {
     isQueueOpen,
     setQueueOpen,
     currentTrack,
+    currentStream,
     queue,
     queueIndex,
     history,
@@ -83,6 +84,18 @@ export const QueueDrawer: React.FC = () => {
                       {currentTrack.title}
                     </div>
                     <div className="text-xs text-zinc-300 truncate">{currentTrack.artist}</div>
+                    {currentStream && (
+                      <div className="mt-1 inline-flex items-center gap-1.5 text-[10px] text-zinc-400">
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            currentStream.providerId === 'com.enal.provider.soundcloud'
+                              ? 'bg-orange-400'
+                              : 'bg-[#10e8a0]'
+                          }`}
+                        />
+                        {currentStream.matchLabel ?? currentStream.providerName ?? 'YouTube Music'}
+                      </div>
+                    )}
                   </div>
                   <span className="text-xs text-zinc-400 tabular-nums">
                     {formatTime(currentTrack.durationSec)}

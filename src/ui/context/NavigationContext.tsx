@@ -5,6 +5,7 @@ export type AppRoute =
   | { view: 'search'; initialQuery?: string }
   | { view: 'library'; tab?: 'liked' | 'playlists' }
   | { view: 'plugins' }
+  | { view: 'settings' }
   | { view: 'album'; albumId: string }
   | { view: 'artist'; artistId: string }
   | { view: 'playlist'; playlistId: string };

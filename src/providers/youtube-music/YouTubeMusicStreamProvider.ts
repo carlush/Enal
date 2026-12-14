@@ -10,7 +10,7 @@ import {
 export const YOUTUBE_MUSIC_MANIFEST: PluginManifest = {
   id: 'com.enal.provider.ytmusic',
   name: 'YouTube Music InnerTube',
-  version: '0.1.0',
+  version: '0.1.1',
   description:
     'Подбор точного аудиопотока по названию, артисту и длительности через InnerTube API (приоритет Official Audio / Topic).',
   author: 'Enal Core',
@@ -48,6 +48,7 @@ export class YouTubeMusicStreamProvider implements AudioStreamProvider {
     return {
       trackId: track.id,
       providerId: this.id,
+      providerName: this.manifest.name,
       streamUrl: res.streamUrl,
       mimeType: res.mimeType,
       bitrateKbps: res.bitrateKbps,

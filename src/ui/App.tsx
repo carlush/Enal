@@ -16,6 +16,7 @@ import { LibraryView } from './views/LibraryView';
 import { PlaylistView } from './views/PlaylistView';
 import { PluginsView } from './views/PluginsView';
 import { SearchView } from './views/SearchView';
+import { SettingsView } from './views/SettingsView';
 
 const MainRouter: React.FC = () => {
   const { route } = useNavigation();
@@ -29,6 +30,8 @@ const MainRouter: React.FC = () => {
       return <LibraryView initialTab={route.tab} />;
     case 'plugins':
       return <PluginsView />;
+    case 'settings':
+      return <SettingsView />;
     case 'album':
       return <AlbumView albumId={route.albumId} />;
     case 'artist':

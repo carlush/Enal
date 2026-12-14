@@ -125,12 +125,17 @@ export class StreamResolver {
         if (!resolved.streamUrl) {
           throw new Error(`Провайдер ${provider.manifest.name} вернул пустой URL потока`);
         }
-        this.memoryCache.set(track.id, resolved);
-        if (resolved.sourceVideoId) {
-          this.videoIdHints.set(track.id, resolved.sourceVideoId);
+        const enriched: ResolvedStream = {
+          ...resolved,
+          providerName: resolved.providerName ?? provider.manifest.name,
+          fromCache: false
+        };
+        this.memoryCache.set(track.id, enriched);
+        if (enriched.sourceVideoId) {
+          this.videoIdHints.set(track.id, enriched.sourceVideoId);
         }
         this.persistCache();
-        return { ...resolved, fromCache: false };
+        return enriched;
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         errors.push(`${provider.manifest.name}: ${message}`);

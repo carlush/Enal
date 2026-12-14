@@ -112,10 +112,19 @@ export const PlayerBar: React.FC = () => {
                     Поиск аудиопотока...
                   </span>
                 ) : currentStream ? (
-                  <span className="text-[10px] text-zinc-500 truncate">
-                    {currentStream.matchLabel ?? 'YouTube Music'}
-                    {currentStream.bitrateKbps ? ` · ${currentStream.bitrateKbps} kbps` : ''}
-                    {currentStream.fromCache ? ' · Кэш' : ''}
+                  <span className="inline-flex items-center gap-1.5 text-[10px] text-zinc-400 truncate">
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        currentStream.providerId === 'com.enal.provider.soundcloud'
+                          ? 'bg-orange-400'
+                          : 'bg-[#10e8a0]'
+                      }`}
+                    />
+                    <span className="truncate">
+                      {currentStream.matchLabel ?? currentStream.providerName ?? 'YouTube Music'}
+                      {currentStream.bitrateKbps ? ` · ${currentStream.bitrateKbps} kbps` : ''}
+                      {currentStream.fromCache ? ' · Кэш' : ''}
+                    </span>
                   </span>
                 ) : status === 'error' ? (
                   <span className="text-[10px] text-rose-400">Ошибка потока</span>

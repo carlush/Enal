@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { Readable } from 'node:stream';
+import { electronFetch, formatNetworkError } from './net-fetch';
 
 const CHUNK_SIZE_BYTES = 512 * 1024; // 512 KB на один Range-запрос к YouTube CDN
 
@@ -123,7 +124,7 @@ export class LocalAudioStreamProxy {
         return;
       }
 
-      const upstreamRes = await fetch(urlString, {
+      const upstreamRes = await electronFetch(urlString, {
         method: req.method === 'HEAD' ? 'HEAD' : 'GET',
         headers: {
           Range: `bytes=${start}-${end}`,
@@ -180,6 +181,7 @@ export class LocalAudioStreamProxy {
       nodeStream.pipe(res);
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') return;
+      console.error('[enal stream-proxy]', formatNetworkError(err));
       if (!res.headersSent) {
         res.writeHead(502);
       }

@@ -109,7 +109,7 @@ export const TopBar: React.FC = () => {
         className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.07] text-[11px] text-zinc-300 transition-colors cursor-pointer"
       >
         <Radio className="w-3.5 h-3.5 text-[#10e8a0]" />
-        <span>Deezer · YouTube Music</span>
+        <span>Deezer · YTM / SoundCloud</span>
       </button>
     </header>
   );

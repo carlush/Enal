@@ -1,5 +1,6 @@
 import { Innertube, Log, Platform, UniversalCache } from 'youtubei.js';
-import type { YtmResolveRequest, YtmResolveResponse } from '../src/core/types';
+import type { ProxyTestResult, YtmResolveRequest, YtmResolveResponse } from '../src/core/types';
+import { electronFetch, formatNetworkError } from './net-fetch';
 
 Log.setLevel(Log.Level.ERROR);
 
@@ -23,6 +24,10 @@ function ensureEvalShim(): void {
 
 let innertubePromise: Promise<Innertube> | null = null;
 
+export function resetYoutubeMusicSession(): void {
+  innertubePromise = null;
+}
+
 async function getInnertube(reset = false): Promise<Innertube> {
   ensureEvalShim();
   if (reset) {
@@ -30,11 +35,12 @@ async function getInnertube(reset = false): Promise<Innertube> {
   }
   if (!innertubePromise) {
     innertubePromise = Innertube.create({
+      fetch: electronFetch as unknown as typeof fetch,
       generate_session_locally: false,
       ...(cacheDirectory ? { cache: new UniversalCache(true, cacheDirectory) } : {})
     }).catch((err) => {
       innertubePromise = null;
-      throw err;
+      throw new Error(formatNetworkError(err), { cause: err });
     });
   }
   return innertubePromise;
@@ -322,17 +328,70 @@ async function extractPlayableAudio(
         expiresAt: parseExpireTimestampMs(streamUrl)
       };
     } catch (err) {
-      lastError = `${client}: ${err instanceof Error ? err.message : String(err)}`;
+      lastError = `${client}: ${formatNetworkError(err)}`;
     }
   }
 
   if (lastError.includes('LOGIN_REQUIRED') || lastError.toLowerCase().includes('not a bot')) {
     throw new Error(
-      'YouTube временно ограничил выдачу потока для текущего IP (проверка «not a bot»). Если включён VPN/прокси, смените узел или повторите позже.'
+      'YouTube временно ограничил выдачу потока для текущего IP (проверка «not a bot»). Смените прокси/VPN или используйте фолбэк SoundCloud.'
     );
   }
 
   throw new Error(lastError);
+}
+
+export async function testYoutubeMusicConnection(): Promise<ProxyTestResult> {
+  const startedAt = Date.now();
+  try {
+    const yt = await getInnertube(true);
+    const search = await yt.music.search('Daft Punk Get Lucky', { type: 'song' });
+    const count = search.songs?.contents?.length ?? 0;
+    const firstId = (search.songs?.contents?.[0] as { id?: string } | undefined)?.id;
+
+    let streamDetail = `Поиск InnerTube: найдено ${count} треков`;
+    if (firstId) {
+      try {
+        const info = await yt.getBasicInfo(firstId, { client: 'YTMUSIC' });
+        const status = info.playability_status?.status ?? 'UNKNOWN';
+        if (status === 'OK') {
+          return {
+            ok: true,
+            latencyMs: Date.now() - startedAt,
+            statusText: 'Подключение к YouTube Music активно',
+            detail: `${streamDetail} · Плеер: OK`
+          };
+        }
+        return {
+          ok: false,
+          latencyMs: Date.now() - startedAt,
+          statusText: `YouTube Music доступен, но поток ограничен (${status})`,
+          detail: info.playability_status?.reason ?? streamDetail
+        };
+      } catch (infoErr) {
+        return {
+          ok: false,
+          latencyMs: Date.now() - startedAt,
+          statusText: 'Поиск работает, но запрос потока отклонил YouTube',
+          detail: formatNetworkError(infoErr)
+        };
+      }
+    }
+
+    return {
+      ok: count > 0,
+      latencyMs: Date.now() - startedAt,
+      statusText: count > 0 ? 'Подключение к YouTube Music активно' : 'Пустой ответ от YouTube Music',
+      detail: streamDetail
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - startedAt,
+      statusText: 'Ошибка подключения к YouTube Music',
+      detail: formatNetworkError(err)
+    };
+  }
 }
 
 export async function resolveYoutubeMusicStream(req: YtmResolveRequest): Promise<YtmResolveResponse> {
@@ -366,10 +425,14 @@ export async function resolveYoutubeMusicStream(req: YtmResolveRequest): Promise
     const songRes = await yt.music.search(primaryQuery, { type: 'song' });
     candidates = parseCandidatesFromSongSearch(songRes.songs?.contents ?? []);
   } catch {
-    // При сбое сессии пересоздаём Innertube один раз
-    yt = await getInnertube(true);
-    const songRes = await yt.music.search(primaryQuery, { type: 'song' });
-    candidates = parseCandidatesFromSongSearch(songRes.songs?.contents ?? []);
+    try {
+      // При сбое сессии пересоздаём Innertube один раз
+      yt = await getInnertube(true);
+      const songRes = await yt.music.search(primaryQuery, { type: 'song' });
+      candidates = parseCandidatesFromSongSearch(songRes.songs?.contents ?? []);
+    } catch (searchErr) {
+      throw new Error(formatNetworkError(searchErr), { cause: searchErr });
+    }
   }
 
   let ranked = candidates
@@ -415,7 +478,7 @@ export async function resolveYoutubeMusicStream(req: YtmResolveRequest): Promise
         matchLabel: item.label
       };
     } catch (err) {
-      lastExtractError = err instanceof Error ? err.message : String(err);
+      lastExtractError = formatNetworkError(err);
     }
   }
 

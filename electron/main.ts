@@ -2,9 +2,24 @@ import { app, BrowserWindow, globalShortcut, ipcMain, session, shell } from 'ele
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { HttpRequestOptions, HttpResponse, MediaKeyAction, YtmResolveRequest } from '../src/core/types';
+import type {
+  HttpRequestOptions,
+  HttpResponse,
+  MediaKeyAction,
+  ProxySettings,
+  SoundCloudResolveRequest,
+  YtmResolveRequest
+} from '../src/core/types';
+import { electronFetch, formatNetworkError } from './net-fetch';
+import { applyProxySettings, loadProxySettings } from './proxy-manager';
+import { resetSoundCloudSession, resolveSoundCloudStream } from './soundcloud-extractor';
 import { LocalAudioStreamProxy } from './stream-proxy';
-import { configureYtmCacheDir, resolveYoutubeMusicStream } from './ytm-extractor';
+import {
+  configureYtmCacheDir,
+  resetYoutubeMusicSession,
+  resolveYoutubeMusicStream,
+  testYoutubeMusicConnection
+} from './ytm-extractor';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(__dirname, '..');
@@ -64,7 +79,14 @@ function createWindow(): void {
 
 function setupMediaCorsBypass(): void {
   session.defaultSession.webRequest.onHeadersReceived(
-    { urls: ['*://*.googlevideo.com/*', '*://*.dzcdn.net/*'] },
+    {
+      urls: [
+        '*://*.googlevideo.com/*',
+        '*://*.dzcdn.net/*',
+        '*://*.sndcdn.com/*',
+        '*://*.soundcloud.cloud/*'
+      ]
+    },
     (details, callback) => {
       const headers = { ...(details.responseHeaders ?? {}) };
       headers['access-control-allow-origin'] = ['*'];
@@ -94,11 +116,11 @@ function registerIpcHandlers(): void {
       const timer = setTimeout(() => controller.abort(), timeoutMs);
 
       try {
-        const res = await fetch(parsed.toString(), {
+        const res = await electronFetch(parsed.toString(), {
           method: options?.method ?? 'GET',
           headers: {
             Accept: 'application/json',
-            'User-Agent': 'Enal/0.1.0 (Desktop)',
+            'User-Agent': 'Enal/0.1.1 (Desktop)',
             ...(options?.headers ?? {})
           },
           body: options?.body,
@@ -123,6 +145,8 @@ function registerIpcHandlers(): void {
           ok: res.ok,
           data
         };
+      } catch (err) {
+        throw new Error(formatNetworkError(err), { cause: err });
       } finally {
         clearTimeout(timer);
       }
@@ -131,6 +155,25 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('enal:ytm-resolve', async (_event, req: YtmResolveRequest) => {
     return resolveYoutubeMusicStream(req);
+  });
+
+  ipcMain.handle('enal:sc-resolve', async (_event, req: SoundCloudResolveRequest) => {
+    return resolveSoundCloudStream(req);
+  });
+
+  ipcMain.handle('enal:get-proxy-settings', () => {
+    return loadProxySettings();
+  });
+
+  ipcMain.handle('enal:set-proxy-settings', async (_event, settings: ProxySettings) => {
+    const applied = await applyProxySettings(settings);
+    resetYoutubeMusicSession();
+    resetSoundCloudSession();
+    return applied;
+  });
+
+  ipcMain.handle('enal:test-ytm-connection', async () => {
+    return testYoutubeMusicConnection();
   });
 
   ipcMain.handle('enal:open-external', async (_event, rawUrl: string) => {
@@ -183,6 +226,11 @@ if (!gotSingleInstanceLock) {
   app.whenReady().then(async () => {
     app.setAppUserModelId('com.enal.music');
     configureYtmCacheDir(path.join(app.getPath('userData'), 'yt-cache'));
+    try {
+      await applyProxySettings(loadProxySettings());
+    } catch (err) {
+      console.error('[enal] Failed to apply saved proxy settings:', formatNetworkError(err));
+    }
     await streamProxy.start();
     setupMediaCorsBypass();
     registerIpcHandlers();

@@ -6,6 +6,7 @@ import React, {
   useRef,
   useState
 } from 'react';
+import Hls from 'hls.js';
 import {
   getPlatformBridge,
   type PlaybackStatus,
@@ -90,6 +91,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [isQueueOpen, setQueueOpen] = useState<boolean>(false);
 
   // Refs для синхронного доступа в event listeners и защиты от race conditions
+  const hlsRef = useRef<Hls | null>(null);
   const requestIdRef = useRef<number>(0);
   const retriedRef = useRef<boolean>(false);
   const currentTrackRef = useRef<Track | null>(null);
@@ -129,6 +131,13 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setMuted((prev) => !prev);
   }, []);
 
+  const destroyHls = useCallback(() => {
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
+  }, []);
+
   const loadAndPlay = useCallback(
     async (track: Track, forceRefresh = false) => {
       const audio = audioRef.current;
@@ -139,6 +148,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         retriedRef.current = false;
       }
 
+      destroyHls();
       audio.pause();
       audio.removeAttribute('src');
       audio.load();
@@ -160,8 +170,43 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         setCurrentStream(resolved);
         setStatus('buffering');
-        audio.src = playableUrl;
-        audio.load();
+
+        const isHlsStream =
+          Boolean(resolved.isHls) ||
+          resolved.mimeType.includes('mpegurl') ||
+          playableUrl.includes('.m3u8');
+
+        if (isHlsStream && Hls.isSupported()) {
+          await new Promise<void>((resolveHls, rejectHls) => {
+            const hls = new Hls({ enableWorker: true });
+            hlsRef.current = hls;
+
+            hls.on(Hls.Events.MANIFEST_PARSED, () => {
+              resolveHls();
+            });
+
+            hls.on(Hls.Events.ERROR, (_event, data) => {
+              if (!data.fatal) return;
+              if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+                hls.recoverMediaError();
+                return;
+              }
+              hls.destroy();
+              if (hlsRef.current === hls) hlsRef.current = null;
+              rejectHls(new Error(`Ошибка HLS-потока: ${data.details}`));
+            });
+
+            hls.loadSource(playableUrl);
+            hls.attachMedia(audio);
+          });
+          if (reqId !== requestIdRef.current) {
+            destroyHls();
+            return;
+          }
+        } else {
+          audio.src = playableUrl;
+          audio.load();
+        }
 
         await audio.play();
         if (reqId !== requestIdRef.current) return;
@@ -180,7 +225,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       }
     },
-    [pushToast, streamResolver]
+    [destroyHls, pushToast, streamResolver]
   );
 
   const pushHistory = useCallback((track: Track | null) => {
@@ -362,7 +407,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (statusRef.current === 'resolving') return;
 
     if (audio.paused) {
-      if (!audio.src) {
+      if (!audio.src && !hlsRef.current) {
         void loadAndPlay(track, true);
         return;
       }
@@ -462,6 +507,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     audio.addEventListener('error', onError);
 
     return () => {
+      destroyHls();
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('durationchange', onDurationChange);
       audio.removeEventListener('playing', onPlaying);
@@ -470,7 +516,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       audio.removeEventListener('ended', onEnded);
       audio.removeEventListener('error', onError);
     };
-  }, [loadAndPlay, nextTrack, pushToast, streamResolver]);
+  }, [destroyHls, loadAndPlay, nextTrack, pushToast, streamResolver]);
 
   // Горячие клавиши в приложении (Пробел — пауза, стрелки — перемотка, M — mute)
   useEffect(() => {

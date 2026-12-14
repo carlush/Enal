@@ -1,5 +1,5 @@
 import React from 'react';
-import { Blocks, Disc3, Heart, Home, Library, Music2, Search } from 'lucide-react';
+import { Blocks, Disc3, Heart, Home, Library, Music2, Search, Settings } from 'lucide-react';
 import { getEnalRuntime } from '@providers/bootstrap';
 import { useLibrary } from '../context/LibraryContext';
 import { useNavigation } from '../context/NavigationContext';
@@ -46,6 +46,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenDonations }) => {
       active: route.view === 'plugins',
       badge: activePluginCount,
       onClick: () => navigate({ view: 'plugins' })
+    },
+    {
+      id: 'settings' as const,
+      label: 'Настройки',
+      icon: Settings,
+      active: route.view === 'settings',
+      onClick: () => navigate({ view: 'settings' })
     }
   ];
 
@@ -67,7 +74,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenDonations }) => {
             </div>
           </div>
           <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[#10e8a0]/10 text-[#10e8a0] border border-[#10e8a0]/20">
-            v0.1.0
+            v0.1.1
           </span>
         </div>
 

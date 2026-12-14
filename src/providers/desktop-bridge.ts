@@ -3,6 +3,10 @@ import type {
   HttpResponse,
   MediaKeyAction,
   PlatformBridge,
+  ProxySettings,
+  ProxyTestResult,
+  SoundCloudResolveRequest,
+  SoundCloudResolveResponse,
   YtmResolveRequest,
   YtmResolveResponse
 } from '@core';
@@ -13,7 +17,11 @@ declare global {
       platform: 'desktop';
       httpRequest<T = unknown>(url: string, options?: HttpRequestOptions): Promise<HttpResponse<T>>;
       resolveYoutubeMusicStream(req: YtmResolveRequest): Promise<YtmResolveResponse>;
+      resolveSoundCloudStream(req: SoundCloudResolveRequest): Promise<SoundCloudResolveResponse>;
       toPlayableUrl?(streamUrl: string): string;
+      getProxySettings(): Promise<ProxySettings>;
+      setProxySettings(settings: ProxySettings): Promise<ProxySettings>;
+      testYoutubeMusicConnection(): Promise<ProxyTestResult>;
       openExternal(url: string): Promise<void>;
       getAppVersion(): Promise<string>;
       onMediaKey(callback: (action: MediaKeyAction) => void): () => void;
@@ -41,8 +49,18 @@ export function createDesktopOrWebBridge(): PlatformBridge {
         native.resolveYoutubeMusicStream(req).catch((e) => {
           throw cleanIpcError(e);
         }),
+      resolveSoundCloudStream: (req) =>
+        native.resolveSoundCloudStream(req).catch((e) => {
+          throw cleanIpcError(e);
+        }),
       toPlayableUrl: (streamUrl) =>
         native.toPlayableUrl ? native.toPlayableUrl(streamUrl) : streamUrl,
+      getProxySettings: () => native.getProxySettings(),
+      setProxySettings: (settings) =>
+        native.setProxySettings(settings).catch((e) => {
+          throw cleanIpcError(e);
+        }),
+      testYoutubeMusicConnection: () => native.testYoutubeMusicConnection(),
       openExternal: (url) => native.openExternal(url),
       getAppVersion: () => native.getAppVersion(),
       onMediaKey: (handler) => native.onMediaKey(handler)
@@ -64,7 +82,7 @@ export function createDesktopOrWebBridge(): PlatformBridge {
       window.open(url, '_blank', 'noopener,noreferrer');
     },
     async getAppVersion(): Promise<string> {
-      return '0.1.0';
+      return '0.1.1';
     }
   };
 }

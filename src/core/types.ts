@@ -89,8 +89,10 @@ export interface ChartData {
 export interface ResolvedStream {
   trackId: string;
   providerId: string;
+  providerName?: string;
   streamUrl: string;
   mimeType: string;
+  isHls?: boolean;
   bitrateKbps?: number;
   codec?: string;
   sourceVideoId?: string;
@@ -153,6 +155,40 @@ export interface YtmResolveResponse {
   expiresAt: number;
 }
 
+export interface SoundCloudResolveRequest {
+  title: string;
+  artist: string;
+  durationSec: number;
+}
+
+export interface SoundCloudResolveResponse {
+  streamUrl: string;
+  mimeType: string;
+  bitrateKbps?: number;
+  isHls: boolean;
+  sourceId: string;
+  matchedTitle: string;
+  matchedArtist: string;
+  matchedDurationSec: number;
+  matchScore: number;
+  matchLabel: string;
+  expiresAt: number;
+}
+
+export type ProxyMode = 'system' | 'direct' | 'custom';
+
+export interface ProxySettings {
+  mode: ProxyMode;
+  customUrl: string;
+}
+
+export interface ProxyTestResult {
+  ok: boolean;
+  latencyMs: number;
+  statusText: string;
+  detail?: string;
+}
+
 /**
  * Платформенный мост (Desktop Electron / Android Capacitor / Web).
  * Ядро и UI используют только этот интерфейс, не привязываясь к Electron напрямую.
@@ -161,7 +197,11 @@ export interface PlatformBridge {
   readonly platform: 'desktop' | 'android' | 'web';
   httpRequest<T = unknown>(url: string, options?: HttpRequestOptions): Promise<HttpResponse<T>>;
   resolveYoutubeMusicStream?(req: YtmResolveRequest): Promise<YtmResolveResponse>;
+  resolveSoundCloudStream?(req: SoundCloudResolveRequest): Promise<SoundCloudResolveResponse>;
   toPlayableUrl?(streamUrl: string): string;
+  getProxySettings?(): Promise<ProxySettings>;
+  setProxySettings?(settings: ProxySettings): Promise<ProxySettings>;
+  testYoutubeMusicConnection?(): Promise<ProxyTestResult>;
   openExternal(url: string): Promise<void>;
   getAppVersion(): Promise<string>;
   onMediaKey?(handler: (action: MediaKeyAction) => void): () => void;
