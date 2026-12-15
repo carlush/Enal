@@ -1,7 +1,17 @@
+/**
+ * Локальный HTTP-прокси аудиопотоков (127.0.0.1) с Range-запросами (HTTP 206),
+ * потоковым дешифрованием Deezer Blowfish-CBC и дисковым Stage 2 фолбэком.
+ */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import { Readable } from 'node:stream';
+import {
+  type BlowfishState,
+  DEEZER_CHUNK_SIZE,
+  createBlowfishState,
+  decryptDeezerChunk
+} from './blowfish';
 import { electronFetch, formatNetworkError } from './net-fetch';
 import type { StreamRegistrationPayload, YtDlpEngine } from './ytdlp-engine';
 
@@ -10,12 +20,13 @@ const CHUNK_SIZE_BYTES = 512 * 1024;
 interface RegisteredStreamEntry extends StreamRegistrationPayload {
   id: string;
   createdAt: number;
+  blowfishState?: BlowfishState;
 }
 
 function parseRangeHeader(
   rangeHeader: string | undefined,
   totalLength: number | null
-): { start: number; end: number | null } {
+): { start: number; end: number } {
   if (!rangeHeader) {
     return {
       start: 0,
@@ -51,6 +62,22 @@ function parseContentLengthFromUrl(rawUrl: string): number | null {
     // Ignore
   }
   return null;
+}
+
+function parseContentRangeHeader(
+  header: string | null
+): { start: number; end: number; total: number | null } | null {
+  if (!header) return null;
+  const match = header.match(/bytes\s+(\d+)-(\d+)\/(\d+|\*)/i);
+  if (!match) return null;
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  const total = match[3] === '*' ? null : Number(match[3]);
+  return {
+    start,
+    end,
+    total: total !== null && Number.isFinite(total) && total > 0 ? total : null
+  };
 }
 
 export class LocalAudioStreamProxy {
@@ -92,10 +119,19 @@ export class LocalAudioStreamProxy {
 
   registerStream(payload: StreamRegistrationPayload): string {
     const id = crypto.createHash('sha1').update(payload.trackKey).digest('hex').slice(0, 16);
+    const blowfishState = payload.deezerBlowfishKey
+      ? createBlowfishState(payload.deezerBlowfishKey)
+      : undefined;
+
+    if (payload.knownContentLength && payload.knownContentLength > 0) {
+      this.knownLengths.set(payload.sourceUrl, payload.knownContentLength);
+    }
+
     this.entries.set(id, {
       ...payload,
       id,
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      blowfishState
     });
     const base = this.getBaseUrl();
     return base ? `${base}/audio?id=${id}` : payload.sourceUrl;
@@ -130,93 +166,26 @@ export class LocalAudioStreamProxy {
       return;
     }
 
-    // Попытка 0: файл уже есть в дисковом кэше (мгновенная отдача и перемотка)
+    // Попытка 0: файл уже есть в дисковом кэше
     if (entry.cachedFilePath && fs.existsSync(entry.cachedFilePath)) {
       this.serveDiskFile(req, res, entry.cachedFilePath, entry.mimeType);
       return;
     }
 
-    // Попытка 1: прямой стриминг через electron.net.fetch с точными http_headers из yt-dlp
     const controller = new AbortController();
     req.on('close', () => controller.abort());
 
     if (entry.sourceUrl) {
-      try {
-        let totalLength =
-          parseContentLengthFromUrl(entry.sourceUrl) ??
-          this.knownLengths.get(entry.sourceUrl) ??
-          null;
-
-        const { start, end } = parseRangeHeader(req.headers.range, totalLength);
-        if (totalLength !== null && start >= totalLength) {
-          res.writeHead(416, { 'Content-Range': `bytes */${totalLength}` });
-          res.end();
-          return;
-        }
-
-        const headers: Record<string, string> = {
-          ...entry.httpHeaders,
-          Range: `bytes=${start}-${end ?? start + CHUNK_SIZE_BYTES - 1}`
-        };
-
-        const upstreamRes = await electronFetch(entry.sourceUrl, {
-          method: req.method === 'HEAD' ? 'HEAD' : 'GET',
-          headers,
-          signal: controller.signal
-        });
-
-        if (upstreamRes.ok || upstreamRes.status === 206) {
-          const contentRange = upstreamRes.headers.get('content-range');
-          if (contentRange) {
-            const totalMatch = contentRange.match(/\/(\d+)$/);
-            if (totalMatch) {
-              totalLength = Number(totalMatch[1]);
-              this.knownLengths.set(entry.sourceUrl, totalLength);
-            }
-          }
-
-          const contentType = upstreamRes.headers.get('content-type') || entry.mimeType;
-          const upstreamLen = upstreamRes.headers.get('content-length');
-          const resolvedEnd = end ?? start + CHUNK_SIZE_BYTES - 1;
-          const fallbackLen = String(resolvedEnd - start + 1);
-
-          const responseHeaders: Record<string, string> = {
-            'Content-Type': contentType,
-            'Accept-Ranges': 'bytes',
-            'Access-Control-Allow-Origin': '*',
-            'Cache-Control': 'no-store',
-            'Content-Length': upstreamLen ?? fallbackLen
-          };
-
-          if (contentRange) {
-            responseHeaders['Content-Range'] = contentRange;
-          } else if (totalLength !== null) {
-            responseHeaders['Content-Range'] = `bytes ${start}-${resolvedEnd}/${totalLength}`;
-          }
-
-          res.writeHead(206, responseHeaders);
-
-          if (req.method === 'HEAD' || !upstreamRes.body) {
-            res.end();
-            return;
-          }
-
-          const nodeStream = Readable.fromWeb(
-            upstreamRes.body as unknown as import('node:stream/web').ReadableStream
-          );
-          nodeStream.on('error', () => {
-            if (!res.destroyed) res.destroy();
-          });
-          nodeStream.pipe(res);
-          return;
-        }
-      } catch (err) {
-        if ((err as Error)?.name === 'AbortError') return;
-        console.warn('[enal stream-proxy] Stage 1 stream failed, falling back to Stage 2:', formatNetworkError(err));
+      if (entry.deezerBlowfishKey && entry.blowfishState) {
+        const served = await this.handleDeezerEncryptedStream(req, res, entry, controller.signal);
+        if (served) return;
+      } else {
+        const served = await this.handleDirectStream(req, res, entry, controller.signal);
+        if (served) return;
       }
     }
 
-    // Попытка 2: CDN разорвал поток или вернул 403 -> скачиваем чистый аудиофайл в userData/audio-cache/ через yt-dlp
+    // Попытка 2: yt-dlp Stage 2 фолбэк в дисковый кэш (только для треков с webpageUrl)
     if (entry.webpageUrl) {
       try {
         const cachedPath = await this.engine.downloadAudioToCache({
@@ -238,6 +207,200 @@ export class LocalAudioStreamProxy {
     }
     if (!res.writableEnded) {
       res.end('Audio stream unavailable');
+    }
+  }
+
+  private async handleDirectStream(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    entry: RegisteredStreamEntry,
+    signal: AbortSignal
+  ): Promise<boolean> {
+    try {
+      let totalLength =
+        parseContentLengthFromUrl(entry.sourceUrl) ??
+        this.knownLengths.get(entry.sourceUrl) ??
+        null;
+
+      const { start, end } = parseRangeHeader(req.headers.range, totalLength);
+      if (totalLength !== null && start >= totalLength) {
+        res.writeHead(416, { 'Content-Range': `bytes */${totalLength}` });
+        res.end();
+        return true;
+      }
+
+      const headers: Record<string, string> = {
+        ...entry.httpHeaders,
+        Range: `bytes=${start}-${end}`
+      };
+
+      const upstreamRes = await electronFetch(entry.sourceUrl, {
+        method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+        headers,
+        signal
+      });
+
+      if (!upstreamRes.ok && upstreamRes.status !== 206) {
+        return false;
+      }
+
+      const parsedCr = parseContentRangeHeader(upstreamRes.headers.get('content-range'));
+      if (parsedCr?.total) {
+        totalLength = parsedCr.total;
+        this.knownLengths.set(entry.sourceUrl, totalLength);
+      }
+
+      const contentType = upstreamRes.headers.get('content-type') || entry.mimeType;
+      const upstreamLen = upstreamRes.headers.get('content-length');
+      const fallbackLen = String(end - start + 1);
+
+      const responseHeaders: Record<string, string> = {
+        'Content-Type': contentType,
+        'Accept-Ranges': 'bytes',
+        'Access-Control-Allow-Origin': '*',
+        'Cache-Control': 'no-store',
+        'Content-Length': upstreamLen ?? fallbackLen
+      };
+
+      const rawCr = upstreamRes.headers.get('content-range');
+      if (rawCr) {
+        responseHeaders['Content-Range'] = rawCr;
+      } else if (totalLength !== null) {
+        responseHeaders['Content-Range'] = `bytes ${start}-${end}/${totalLength}`;
+      }
+
+      res.writeHead(206, responseHeaders);
+
+      if (req.method === 'HEAD' || !upstreamRes.body) {
+        res.end();
+        return true;
+      }
+
+      const nodeStream = Readable.fromWeb(
+        upstreamRes.body as unknown as import('node:stream/web').ReadableStream
+      );
+      nodeStream.on('error', () => {
+        if (!res.destroyed) res.destroy();
+      });
+      nodeStream.pipe(res);
+      return true;
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return true;
+      console.warn('[enal stream-proxy] Direct stream failed:', formatNetworkError(err));
+      return false;
+    }
+  }
+
+  /**
+   * Выровненная по 2048-байтным границам потоковая расшифровка Deezer Blowfish-CBC под любые HTTP Range-запросы.
+   */
+  private async handleDeezerEncryptedStream(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    entry: RegisteredStreamEntry,
+    signal: AbortSignal
+  ): Promise<boolean> {
+    const key = entry.deezerBlowfishKey!;
+    const bfState = entry.blowfishState!;
+
+    try {
+      let totalLength =
+        this.knownLengths.get(entry.sourceUrl) ?? entry.knownContentLength ?? null;
+      const { start, end } = parseRangeHeader(req.headers.range, totalLength);
+
+      if (totalLength !== null && start >= totalLength) {
+        res.writeHead(416, { 'Content-Range': `bytes */${totalLength}` });
+        res.end();
+        return true;
+      }
+
+      if (req.method === 'HEAD' && totalLength !== null) {
+        const headEnd = Math.min(end, totalLength - 1);
+        res.writeHead(206, {
+          'Content-Type': entry.mimeType,
+          'Accept-Ranges': 'bytes',
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'no-store',
+          'Content-Length': String(headEnd - start + 1),
+          'Content-Range': `bytes ${start}-${headEnd}/${totalLength}`
+        });
+        res.end();
+        return true;
+      }
+
+      // Выравниваем границы апстрим-запроса по кратным 2048-байтным чанкам для чистой CBC-расшифровки
+      const alignedStart = Math.floor(start / DEEZER_CHUNK_SIZE) * DEEZER_CHUNK_SIZE;
+      const alignedEndRaw = Math.ceil((end + 1) / DEEZER_CHUNK_SIZE) * DEEZER_CHUNK_SIZE - 1;
+      const alignedEnd =
+        totalLength !== null ? Math.min(alignedEndRaw, totalLength - 1) : alignedEndRaw;
+
+      const upstreamRes = await electronFetch(entry.sourceUrl, {
+        method: 'GET',
+        headers: {
+          ...entry.httpHeaders,
+          Range: `bytes=${alignedStart}-${alignedEnd}`
+        },
+        signal
+      });
+
+      if (!upstreamRes.ok && upstreamRes.status !== 206) {
+        await upstreamRes.body?.cancel().catch(() => undefined);
+        return false;
+      }
+
+      const parsedCr = parseContentRangeHeader(upstreamRes.headers.get('content-range'));
+      if (parsedCr?.total) {
+        totalLength = parsedCr.total;
+        this.knownLengths.set(entry.sourceUrl, totalLength);
+      } else if (upstreamRes.status === 200) {
+        const lenHeader = Number(upstreamRes.headers.get('content-length'));
+        if (Number.isFinite(lenHeader) && lenHeader > 0 && alignedStart === 0) {
+          totalLength = lenHeader;
+          this.knownLengths.set(entry.sourceUrl, totalLength);
+        }
+      }
+
+      const upstreamStart = upstreamRes.status === 206 && parsedCr ? parsedCr.start : 0;
+      const encBuf = new Uint8Array(await upstreamRes.arrayBuffer());
+
+      // Почаночно расшифровываем полные 2048-байтные чанки, где chunkIndex % 3 === 0
+      const decBuf = new Uint8Array(encBuf.length);
+      let offset = 0;
+      while (offset < encBuf.length) {
+        const remaining = encBuf.length - offset;
+        const size = Math.min(DEEZER_CHUNK_SIZE, remaining);
+        const chunkIndex = Math.floor((upstreamStart + offset) / DEEZER_CHUNK_SIZE);
+        const rawChunk = encBuf.subarray(offset, offset + size);
+        const outChunk = decryptDeezerChunk(rawChunk, chunkIndex, key, bfState);
+        decBuf.set(outChunk, offset);
+        offset += size;
+      }
+
+      const sliceStart = Math.max(0, start - upstreamStart);
+      const maxAvailableEnd = upstreamStart + decBuf.length - 1;
+      const actualEnd = Math.min(end, maxAvailableEnd);
+      const sliceEnd = Math.max(sliceStart, actualEnd - upstreamStart + 1);
+      const payloadSlice = decBuf.subarray(sliceStart, sliceEnd);
+
+      const responseHeaders: Record<string, string> = {
+        'Content-Type': entry.mimeType,
+        'Accept-Ranges': 'bytes',
+        'Access-Control-Allow-Origin': '*',
+        'Cache-Control': 'no-store',
+        'Content-Length': String(payloadSlice.length)
+      };
+
+      if (totalLength !== null && actualEnd >= start) {
+        responseHeaders['Content-Range'] = `bytes ${start}-${actualEnd}/${totalLength}`;
+      }
+
+      res.writeHead(206, responseHeaders);
+      res.end(req.method === 'HEAD' ? undefined : Buffer.from(payloadSlice));
+      return true;
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return true;
+      console.warn('[enal stream-proxy] Deezer stream decrypt failed:', formatNetworkError(err));
+      return false;
     }
   }
 

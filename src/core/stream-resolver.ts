@@ -1,6 +1,6 @@
 import type { PluginRegistry } from './plugin-registry';
 import type { StreamResolveOptions } from './providers';
-import type { ResolvedStream, Track } from './types';
+import type { AudioQualityMode, ResolvedStream, Track } from './types';
 
 const STORAGE_KEY = 'enal:stream-cache:v1';
 const EXPIRY_SAFETY_MARGIN_MS = 5 * 60 * 1000; // Обновляем поток за 5 минут до истечения срока
@@ -17,11 +17,20 @@ export class StreamResolver {
   private readonly memoryCache = new Map<string, ResolvedStream>();
   private readonly videoIdHints = new Map<string, string>();
   private readonly inFlight = new Map<string, Promise<ResolvedStream>>();
+  private qualityMode: AudioQualityMode = 'lossless';
   private hits = 0;
   private misses = 0;
 
   constructor(private readonly registry: PluginRegistry) {
     this.loadPersistedCache();
+  }
+
+  setQualityMode(mode: AudioQualityMode): void {
+    this.qualityMode = mode;
+  }
+
+  getQualityMode(): AudioQualityMode {
+    return this.qualityMode;
   }
 
   async resolve(track: Track, options?: StreamResolveOptions): Promise<ResolvedStream> {
@@ -128,9 +137,18 @@ export class StreamResolver {
     track: Track,
     options?: StreamResolveOptions
   ): Promise<ResolvedStream> {
+    const effectiveQuality = options?.audioQuality ?? this.qualityMode;
+    const isStandardMode = effectiveQuality === 'standard';
+    const hasExcludedVideos = Boolean(options?.excludeVideoIds && options.excludeVideoIds.length > 0);
+
     const providers = this.registry
       .getAudioStreamProviders()
-      .filter((provider) => provider.canResolve(track));
+      .filter((provider) => {
+        if ((isStandardMode || hasExcludedVideos) && provider.isHiFi) {
+          return false;
+        }
+        return provider.canResolve(track);
+      });
 
     if (providers.length === 0) {
       throw new Error('Нет активных аудиопровайдеров. Включите провайдер в разделе «Плагины».');
@@ -140,13 +158,17 @@ export class StreamResolver {
 
     for (const provider of providers) {
       try {
-        const resolved = await provider.resolveStream(track, options);
+        const resolved = await provider.resolveStream(track, {
+          ...options,
+          audioQuality: effectiveQuality
+        });
         if (!resolved.streamUrl) {
           throw new Error(`Провайдер ${provider.manifest.name} вернул пустой URL потока`);
         }
         const enriched: ResolvedStream = {
           ...resolved,
           providerName: resolved.providerName ?? provider.manifest.name,
+          sourceProvider: resolved.sourceProvider ?? resolved.matchLabel ?? provider.manifest.name,
           fromCache: false
         };
         this.memoryCache.set(track.id, enriched);

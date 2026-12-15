@@ -15,8 +15,11 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     customUrl: ''
   },
   browserCookies: 'off',
-  audioQuality: 'max-opus',
-  dspPreset: 'direct'
+  audioQuality: 'lossless',
+  dspPreset: 'direct',
+  hifiApiUrl: '',
+  enableDeezerHifi: true,
+  enableCustomHifi: true
 };
 
 function getSettingsFilePath(): string {
@@ -39,11 +42,17 @@ function normalizeCookies(val: unknown): BrowserCookieSource {
 }
 
 function normalizeQuality(val: unknown): AudioQualityMode {
-  return val === 'economy' ? 'economy' : 'max-opus';
+  if (val === 'lossless' || val === 'high' || val === 'standard') return val;
+  if (val === 'economy') return 'standard';
+  return 'lossless';
 }
 
 function normalizeDsp(val: unknown): DspPresetId {
   return val === 'hifi' || val === 'bass' || val === 'vocal' ? val : 'direct';
+}
+
+function normalizeHifiUrl(val: unknown): string {
+  return typeof val === 'string' ? val.trim().replace(/\/+$/, '') : '';
 }
 
 export function loadAppSettings(): AppSettings {
@@ -62,7 +71,10 @@ export function loadAppSettings(): AppSettings {
       proxy: normalizeProxy(proxyRaw),
       browserCookies: normalizeCookies(raw.browserCookies),
       audioQuality: normalizeQuality(raw.audioQuality),
-      dspPreset: normalizeDsp(raw.dspPreset)
+      dspPreset: normalizeDsp(raw.dspPreset),
+      hifiApiUrl: normalizeHifiUrl(raw.hifiApiUrl),
+      enableDeezerHifi: raw.enableDeezerHifi !== false,
+      enableCustomHifi: raw.enableCustomHifi !== false
     };
   } catch {
     return { ...DEFAULT_APP_SETTINGS, proxy: { ...DEFAULT_APP_SETTINGS.proxy } };
@@ -91,11 +103,27 @@ export function validateAppSettings(settings: AppSettings): AppSettings {
     proxy.customUrl = parsed.toString().replace(/\/$/, '');
   }
 
+  const hifiApiUrl = normalizeHifiUrl(settings.hifiApiUrl);
+  if (hifiApiUrl) {
+    let parsedHifi: URL;
+    try {
+      parsedHifi = new URL(hifiApiUrl);
+    } catch {
+      throw new Error(`Некорректный URL Custom Hi-Fi API: «${hifiApiUrl}»`);
+    }
+    if ((parsedHifi.protocol !== 'http:' && parsedHifi.protocol !== 'https:') || !parsedHifi.hostname) {
+      throw new Error('Custom Hi-Fi API URL должен начинаться с http:// или https://');
+    }
+  }
+
   return {
     proxy,
     browserCookies: normalizeCookies(settings.browserCookies),
     audioQuality: normalizeQuality(settings.audioQuality),
-    dspPreset: normalizeDsp(settings.dspPreset)
+    dspPreset: normalizeDsp(settings.dspPreset),
+    hifiApiUrl,
+    enableDeezerHifi: settings.enableDeezerHifi !== false,
+    enableCustomHifi: settings.enableCustomHifi !== false
   };
 }
 

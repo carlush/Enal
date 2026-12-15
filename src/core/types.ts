@@ -31,6 +31,7 @@ export interface Track {
   explicit?: boolean;
   rank?: number;
   trackNumber?: number;
+  isrc?: string;
   previewUrl?: string;
   externalUrl?: string;
 }
@@ -120,8 +121,11 @@ export interface ResolvedStream {
   codecLabel?: string;
   bitrateKbps?: number;
   sampleRateHz?: number;
+  bitDepth?: number;
+  lossless?: boolean;
+  sourceProvider?: string;
   cacheMode?: 'stream' | 'disk-cache';
-  engine?: 'innertube' | 'yt-dlp' | 'cache' | 'soundcloud';
+  engine?: 'innertube' | 'yt-dlp' | 'cache' | 'soundcloud' | 'deezer-hifi' | 'custom-hifi';
   sourceVideoId?: string;
   matchedTitle?: string;
   matchedArtist?: string;
@@ -166,8 +170,20 @@ export interface HttpResponse<T = unknown> {
 
 export type ProxyMode = 'system' | 'direct' | 'custom';
 export type BrowserCookieSource = 'off' | 'firefox' | 'chrome' | 'edge';
-export type AudioQualityMode = 'max-opus' | 'economy';
+export type AudioQualityMode = 'lossless' | 'high' | 'standard';
 export type DspPresetId = 'direct' | 'hifi' | 'bass' | 'vocal';
+export type SecretKeyName = 'deezerArl' | 'hifiApiToken';
+
+export interface SecretStatus {
+  hasDeezerArl: boolean;
+  hasHifiApiToken: boolean;
+  encryptionAvailable: boolean;
+}
+
+export interface HiFiConnectionTestReport {
+  deezer: ServiceCheckResult;
+  customHifi: ServiceCheckResult;
+}
 
 export interface ProxySettings {
   mode: ProxyMode;
@@ -179,6 +195,9 @@ export interface AppSettings {
   browserCookies: BrowserCookieSource;
   audioQuality: AudioQualityMode;
   dspPreset: DspPresetId;
+  hifiApiUrl: string;
+  enableDeezerHifi: boolean;
+  enableCustomHifi: boolean;
 }
 
 export interface EngineStatus {
@@ -196,8 +215,10 @@ export interface YtDlpResolveRequest {
   title: string;
   artist: string;
   album?: string;
+  isrc?: string;
   durationSec: number;
-  source: 'youtube' | 'soundcloud';
+  source: 'youtube' | 'soundcloud' | 'deezer-hifi' | 'custom-hifi';
+  audioQuality?: AudioQualityMode;
   forceRefresh?: boolean;
   excludeVideoIds?: string[];
 }
@@ -210,8 +231,11 @@ export interface YtDlpResolveResponse {
   codecLabel: string;
   bitrateKbps?: number;
   sampleRateHz?: number;
+  bitDepth?: number;
+  lossless?: boolean;
+  sourceProvider?: string;
   cacheMode: 'stream' | 'disk-cache';
-  engine?: 'innertube' | 'yt-dlp' | 'cache' | 'soundcloud';
+  engine?: 'innertube' | 'yt-dlp' | 'cache' | 'soundcloud' | 'deezer-hifi' | 'custom-hifi';
   sourceId: string;
   matchedTitle: string;
   matchedArtist: string;
@@ -259,6 +283,14 @@ export interface PlatformBridge {
   updateAudioEngine?(): Promise<EngineStatus>;
   clearAudioDiskCache?(): Promise<EngineStatus>;
   runDiagnostics?(): Promise<DiagnosticsReport>;
+  getSecretStatus?(): Promise<SecretStatus>;
+  setSecret?(key: SecretKeyName, value: string): Promise<SecretStatus>;
+  clearSecret?(key: SecretKeyName): Promise<SecretStatus>;
+  testHiFiConnections?(params?: {
+    deezerArl?: string;
+    hifiApiUrl?: string;
+    hifiApiToken?: string;
+  }): Promise<HiFiConnectionTestReport>;
   onEngineStatus?(handler: (status: EngineStatus) => void): () => void;
   openExternal(url: string): Promise<void>;
   getAppVersion(): Promise<string>;

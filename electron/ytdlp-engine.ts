@@ -12,6 +12,8 @@ import type {
   YtDlpResolveRequest,
   YtDlpResolveResponse
 } from '../src/core/types';
+import { deezerHiFiEngine } from './deezer-stream';
+import { customHiFiEngine } from './hifi-api-stream';
 import { electronFetch, formatNetworkError } from './net-fetch';
 import {
   InnerTubeAudioPlayer,
@@ -65,6 +67,8 @@ export interface StreamRegistrationPayload {
   formatSelector: string;
   isHls: boolean;
   cachedFilePath?: string;
+  deezerBlowfishKey?: Uint8Array;
+  knownContentLength?: number;
 }
 
 type StatusListener = (status: EngineStatus) => void;
@@ -303,10 +307,7 @@ export class YtDlpEngine {
     return args;
   }
 
-  private getFormatSelector(quality: AppSettings['audioQuality']): string {
-    if (quality === 'economy') {
-      return 'bestaudio[abr<=96][acodec^=opus]/bestaudio[abr<=128]/bestaudio[ext=m4a]/bestaudio';
-    }
+  private getFormatSelector(_quality: AppSettings['audioQuality']): string {
     return 'bestaudio[acodec^=opus]/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio';
   }
 
@@ -566,8 +567,35 @@ export class YtDlpEngine {
   async resolveStream(req: YtDlpResolveRequest): Promise<YtDlpResolveResponse> {
     const startedAtMs = Date.now();
     const settings = loadAppSettings();
-    const formatSelector = this.getFormatSelector(settings.audioQuality);
+    const effectiveQuality = req.audioQuality ?? settings.audioQuality;
+    const formatSelector = this.getFormatSelector(effectiveQuality);
     const hasExclusions = Boolean(req.excludeVideoIds && req.excludeVideoIds.length > 0);
+    const registrar = (payload: StreamRegistrationPayload) =>
+      this.streamProxyRegistrar ? this.streamProxyRegistrar(payload) : payload.sourceUrl;
+
+    if (req.source === 'deezer-hifi') {
+      const res = await deezerHiFiEngine.resolveStream({
+        req,
+        quality: effectiveQuality,
+        registerStream: registrar
+      });
+      this.pushLog(
+        `Deezer Hi-Fi OK: ${res.codecLabel} ${res.bitrateKbps ?? ''} kbps (${res.timings?.totalMs ?? 0}ms)`
+      );
+      return res;
+    }
+
+    if (req.source === 'custom-hifi') {
+      const res = await customHiFiEngine.resolveStream({
+        req,
+        quality: effectiveQuality,
+        registerStream: registrar
+      });
+      this.pushLog(
+        `Custom Hi-Fi OK: ${res.codecLabel} ${res.bitrateKbps ?? ''} kbps (${res.timings?.totalMs ?? 0}ms)`
+      );
+      return res;
+    }
 
     // 0. Проверяем дисковый кэш (мгновенный возврат, если не запрошено принудительное обновление или смена версии)
     if (!req.forceRefresh && !hasExclusions) {

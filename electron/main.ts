@@ -7,10 +7,14 @@ import type {
   HttpRequestOptions,
   HttpResponse,
   MediaKeyAction,
+  SecretKeyName,
   YtDlpResolveRequest
 } from '../src/core/types';
+import { deezerHiFiEngine } from './deezer-stream';
+import { customHiFiEngine } from './hifi-api-stream';
 import { electronFetch, formatNetworkError } from './net-fetch';
 import { applyAppSettings, loadAppSettings } from './proxy-manager';
+import { secretStore } from './secret-store';
 import { LocalAudioStreamProxy } from './stream-proxy';
 import { YtDlpEngine } from './ytdlp-engine';
 
@@ -121,7 +125,7 @@ function registerIpcHandlers(): void {
           method: options?.method ?? 'GET',
           headers: {
             Accept: 'application/json',
-            'User-Agent': 'Enal/0.1.1 (Desktop)',
+            'User-Agent': 'Enal/0.1.3 (Desktop)',
             ...(options?.headers ?? {})
           },
           body: options?.body,
@@ -168,12 +172,60 @@ function registerIpcHandlers(): void {
     if (
       prev.proxy.mode !== applied.proxy.mode ||
       prev.proxy.customUrl !== applied.proxy.customUrl ||
-      prev.audioQuality !== applied.audioQuality
+      prev.audioQuality !== applied.audioQuality ||
+      prev.hifiApiUrl !== applied.hifiApiUrl ||
+      prev.enableDeezerHifi !== applied.enableDeezerHifi ||
+      prev.enableCustomHifi !== applied.enableCustomHifi
     ) {
       streamProxy.clearMemoryEntries();
     }
     return applied;
   });
+
+  ipcMain.handle('enal:secrets-status', async () => {
+    return secretStore.getStatus();
+  });
+
+  ipcMain.handle(
+    'enal:secret-set',
+    async (_event, key: SecretKeyName, value: string) => {
+      if (key !== 'deezerArl' && key !== 'hifiApiToken') {
+        throw new Error(`Неизвестный ключ секрета: ${String(key)}`);
+      }
+      const nextStatus = await secretStore.setSecret(key, value);
+      if (key === 'deezerArl') {
+        deezerHiFiEngine.invalidateSession();
+      }
+      streamProxy.clearMemoryEntries();
+      return nextStatus;
+    }
+  );
+
+  ipcMain.handle('enal:secret-clear', async (_event, key: SecretKeyName) => {
+    if (key !== 'deezerArl' && key !== 'hifiApiToken') {
+      throw new Error(`Неизвестный ключ секрета: ${String(key)}`);
+    }
+    const nextStatus = await secretStore.clearSecret(key);
+    if (key === 'deezerArl') {
+      deezerHiFiEngine.invalidateSession();
+    }
+    streamProxy.clearMemoryEntries();
+    return nextStatus;
+  });
+
+  ipcMain.handle(
+    'enal:test-hifi',
+    async (
+      _event,
+      params?: { deezerArl?: string; hifiApiUrl?: string; hifiApiToken?: string }
+    ) => {
+      const [deezer, customHifi] = await Promise.all([
+        deezerHiFiEngine.testConnection(params?.deezerArl),
+        customHiFiEngine.testConnection(params?.hifiApiUrl, params?.hifiApiToken)
+      ]);
+      return { deezer, customHifi };
+    }
+  );
 
   ipcMain.handle('enal:engine-status-get', async () => {
     return ytdlpEngine.getStatus();

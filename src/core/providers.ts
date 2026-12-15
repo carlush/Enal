@@ -1,6 +1,7 @@
 import type {
   Album,
   Artist,
+  AudioQualityMode,
   ChartData,
   Genre,
   Playlist,
@@ -31,6 +32,7 @@ export interface StreamResolveOptions {
   forceRefresh?: boolean;
   preferredVideoId?: string;
   excludeVideoIds?: string[];
+  audioQuality?: AudioQualityMode;
 }
 
 export interface MetadataProvider {
@@ -56,6 +58,7 @@ export interface AudioStreamProvider {
   readonly id: string;
   readonly manifest: PluginManifest;
   readonly priority: number;
+  readonly isHiFi?: boolean;
   canResolve(track: Track): boolean;
   resolveStream(track: Track, options?: StreamResolveOptions): Promise<ResolvedStream>;
 }

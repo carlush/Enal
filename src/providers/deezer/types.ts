@@ -45,6 +45,7 @@ export interface DeezerTrackRaw {
   rank?: number;
   explicit_lyrics?: boolean;
   track_position?: number;
+  isrc?: string;
   preview?: string;
   md5_image?: string;
   artist?: DeezerArtistRaw;

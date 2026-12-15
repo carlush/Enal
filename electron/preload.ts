@@ -3,9 +3,12 @@ import type {
   AppSettings,
   DiagnosticsReport,
   EngineStatus,
+  HiFiConnectionTestReport,
   HttpRequestOptions,
   HttpResponse,
   MediaKeyAction,
+  SecretKeyName,
+  SecretStatus,
   YtDlpResolveRequest,
   YtDlpResolveResponse
 } from '../src/core/types';
@@ -16,6 +19,14 @@ export interface EnalNativeApi {
   resolveAudioWithEngine(req: YtDlpResolveRequest): Promise<YtDlpResolveResponse>;
   getSettings(): Promise<AppSettings>;
   saveSettings(settings: AppSettings): Promise<AppSettings>;
+  getSecretStatus(): Promise<SecretStatus>;
+  setSecret(key: SecretKeyName, value: string): Promise<SecretStatus>;
+  clearSecret(key: SecretKeyName): Promise<SecretStatus>;
+  testHiFiConnections(params?: {
+    deezerArl?: string;
+    hifiApiUrl?: string;
+    hifiApiToken?: string;
+  }): Promise<HiFiConnectionTestReport>;
   getEngineStatus(): Promise<EngineStatus>;
   updateAudioEngine(): Promise<EngineStatus>;
   clearAudioDiskCache(): Promise<EngineStatus>;
@@ -32,6 +43,10 @@ const nativeApi: EnalNativeApi = {
   resolveAudioWithEngine: (req) => ipcRenderer.invoke('enal:ytdlp-resolve', req),
   getSettings: () => ipcRenderer.invoke('enal:get-settings'),
   saveSettings: (settings) => ipcRenderer.invoke('enal:save-settings', settings),
+  getSecretStatus: () => ipcRenderer.invoke('enal:secrets-status'),
+  setSecret: (key, value) => ipcRenderer.invoke('enal:secret-set', key, value),
+  clearSecret: (key) => ipcRenderer.invoke('enal:secret-clear', key),
+  testHiFiConnections: (params) => ipcRenderer.invoke('enal:test-hifi', params),
   getEngineStatus: () => ipcRenderer.invoke('enal:engine-status-get'),
   updateAudioEngine: () => ipcRenderer.invoke('enal:engine-update'),
   clearAudioDiskCache: () => ipcRenderer.invoke('enal:audio-cache-clear'),

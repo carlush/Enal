@@ -303,6 +303,8 @@ export class InnerTubeAudioPlayer {
       codecLabel: playerRes.codecLabel,
       bitrateKbps: playerRes.bitrateKbps,
       sampleRateHz: playerRes.sampleRateHz,
+      lossless: false,
+      sourceProvider: 'YouTube Music',
       cacheMode: 'stream',
       engine: 'innertube',
       sourceId: candidate.id,
@@ -567,25 +569,18 @@ async function probeStreamRange(streamUrl: string, userAgent: string): Promise<v
 
 function selectBestAudioFormat(
   formats: InnerTubeAdaptiveFormat[],
-  quality: AudioQualityMode
+  _quality: AudioQualityMode
 ): InnerTubeAdaptiveFormat | undefined {
   if (formats.length === 0) return undefined;
 
   const byBitrateDesc = (a: InnerTubeAdaptiveFormat, b: InnerTubeAdaptiveFormat) =>
     (b.averageBitrate ?? b.bitrate ?? 0) - (a.averageBitrate ?? a.bitrate ?? 0);
 
-  if (quality === 'economy') {
-    const itag250 = formats.find((f) => f.itag === 250);
-    if (itag250) return itag250;
-    const itag249 = formats.find((f) => f.itag === 249);
-    if (itag249) return itag249;
-    const itag140 = formats.find((f) => f.itag === 140);
-    if (itag140) return itag140;
-  }
-
-  // Приоритет: itag 251 (Opus ~130–160 kbps 48 kHz) → лучший webm/opus → itag 140 (AAC 128 kbps)
-  const itag251 = formats.find((f) => f.itag === 251);
-  if (itag251) return itag251;
+  // Приоритет: Opus 774 / 251 (максимальный Opus 48 kHz) → лучший webm/opus → itag 140 (AAC 128 kbps)
+  const highOpus = formats
+    .filter((f) => f.itag === 774 || f.itag === 251)
+    .sort(byBitrateDesc);
+  if (highOpus.length > 0) return highOpus[0];
 
   const opusFormats = formats
     .filter((f) => {
@@ -752,37 +747,59 @@ export function rankCandidates(
     .sort((a, b) => b.score - a.score);
 }
 
+export function extractTitleCore(value: string): string {
+  return normalizeText(
+    stripParentheticals(value)
+      .replace(/\s+-\s+(?:\d{4}\s+)?(?:remaster(?:ed)?|single\s+version|radio\s+edit|album\s+version|edit|mono|stereo)\b.*$/i, '')
+  );
+}
+
 /**
- * Жёсткий анти-концертный скоринг студийных версий и сверка длительности с Deezer.
+ * Жёсткий анти-концертный скоринг студийных версий, защита ядра названия и сверка длительности с Deezer.
  */
 export function scoreStudioCandidate(
   candidate: YtmSongCandidate,
   req: YtDlpResolveRequest
 ): number {
   const reqTitleNorm = normalizeText(req.title);
-  const reqTitleBase = normalizeText(stripParentheticals(req.title));
+  const reqTitleCore = extractTitleCore(req.title);
   const reqArtistNorm = normalizeText(req.artist);
   const reqAlbumNorm = normalizeText(stripParentheticals(req.album ?? ''));
 
   const candTitleNorm = normalizeText(candidate.title);
-  const candTitleBase = normalizeText(stripParentheticals(candidate.title));
+  const candTitleCore = extractTitleCore(candidate.title);
   const candChannelNorm = normalizeText(candidate.channel);
   const candArtistNorm = normalizeText(candidate.artist);
   const candAlbumNorm = normalizeText(stripParentheticals(candidate.album ?? ''));
 
   let score = 0;
 
+  // Жёсткая защита ядра названия: при пересечении значимых слов < 60% штраф -2000 даже для "- Topic"
+  const coreOverlap = tokenOverlap(reqTitleCore, candTitleCore);
+  if (reqTitleCore && coreOverlap < 0.6) {
+    score -= 2000;
+  }
+
   // Приоритет официальных Art Tracks из YouTube Music «Songs» и каналов «- Topic»
   if (candidate.isYtmSong) score += 60;
   if (candidate.isTopic || candChannelNorm.includes('topic')) score += 35;
 
   // Совпадение названия трека
-  if (candTitleNorm === reqTitleNorm || candTitleBase === reqTitleBase) {
+  if (candTitleNorm === reqTitleNorm || (reqTitleCore && candTitleCore === reqTitleCore)) {
     score += 55;
-  } else if (candTitleBase.includes(reqTitleBase) && reqTitleBase.length > 2) {
+  } else if (candTitleCore.includes(reqTitleCore) && reqTitleCore.length > 2) {
     score += 36;
   } else {
-    score += Math.round(tokenOverlap(req.title, candidate.title) * 32);
+    score += Math.round(coreOverlap * 32);
+  }
+
+  // Приоритет оригинальной альбомной студийки против Single Version / Radio Edit / Edit (если их нет в запросе)
+  const reqFullText = `${reqTitleNorm} ${reqAlbumNorm}`.trim();
+  const candFullText = `${candTitleNorm} ${candAlbumNorm}`.trim();
+  const hasEditInReq = /\b(?:radio\s+edit|single\s+version|edit)\b/i.test(reqFullText);
+  const hasEditInCand = /\b(?:radio\s+edit|single\s+version|edit)\b/i.test(candFullText);
+  if (!hasEditInReq && hasEditInCand) {
+    score -= 150;
   }
 
   // Совпадение артиста
@@ -824,12 +841,11 @@ export function scoreStudioCandidate(
   }
 
   // Жёсткий штраф -1000 за Live / Concert / Remix / Cover / Karaoke / Slowed, если их нет в исходном треке
-  const reqCombined = `${reqTitleNorm} ${reqAlbumNorm}`.trim();
   const titleAndChannel = `${candTitleNorm} ${candChannelNorm}`.trim();
 
   for (const kw of ANTI_STUDIO_KEYWORDS) {
     const kwRe = new RegExp(`\\b${escapeRegExp(kw)}\\b`, 'i');
-    if (!kwRe.test(reqCombined)) {
+    if (!kwRe.test(reqFullText)) {
       if (kwRe.test(titleAndChannel)) {
         score -= 1000;
       } else if (candAlbumNorm && kwRe.test(candAlbumNorm)) {

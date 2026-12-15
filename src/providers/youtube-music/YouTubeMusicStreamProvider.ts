@@ -40,8 +40,10 @@ export class YouTubeMusicStreamProvider implements AudioStreamProvider {
       title: track.title,
       artist: track.artist,
       album: track.album,
+      isrc: track.isrc,
       durationSec: track.durationSec,
       source: 'youtube',
+      audioQuality: options?.audioQuality,
       forceRefresh: options?.forceRefresh,
       excludeVideoIds: options?.excludeVideoIds
     });
@@ -57,6 +59,9 @@ export class YouTubeMusicStreamProvider implements AudioStreamProvider {
       codecLabel: res.codecLabel,
       bitrateKbps: res.bitrateKbps,
       sampleRateHz: res.sampleRateHz,
+      bitDepth: res.bitDepth,
+      lossless: res.lossless ?? false,
+      sourceProvider: res.sourceProvider ?? 'YouTube Music',
       cacheMode: res.cacheMode,
       engine: res.engine,
       sourceVideoId: res.sourceId,

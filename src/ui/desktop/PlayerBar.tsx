@@ -72,15 +72,43 @@ export const PlayerBar: React.FC = () => {
   const thumbUrl = currentTrack ? getTrackThumbUrl(currentTrack) : undefined;
 
   const streamSpecParts: string[] = [];
+  let qualityBadgeText = '';
+  let isLosslessBadge = false;
+  let streamTooltip = '';
+
   if (currentStream) {
-    streamSpecParts.push(currentStream.matchLabel ?? currentStream.providerName ?? 'YouTube Music');
-    if (currentStream.codecLabel) streamSpecParts.push(currentStream.codecLabel);
-    if (currentStream.bitrateKbps) streamSpecParts.push(`${currentStream.bitrateKbps} kbps`);
-    const khz = formatSampleRate(currentStream.sampleRateHz);
-    if (khz) streamSpecParts.push(khz);
+    const sourceLabel =
+      currentStream.sourceProvider ??
+      currentStream.matchLabel ??
+      currentStream.providerName ??
+      'YouTube Music';
+    const isFlacOrLossless = Boolean(currentStream.lossless) || currentStream.codecLabel === 'FLAC';
+    isLosslessBadge = isFlacOrLossless;
+
+    if (isFlacOrLossless) {
+      const depth = currentStream.bitDepth ?? 16;
+      const sr = currentStream.sampleRateHz
+        ? (currentStream.sampleRateHz / 1000).toFixed(currentStream.sampleRateHz % 1000 === 0 ? 0 : 1)
+        : '44.1';
+      qualityBadgeText = `FLAC · ${depth}/${sr}`;
+    } else if (currentStream.codecLabel) {
+      qualityBadgeText = currentStream.bitrateKbps
+        ? `${currentStream.codecLabel} · ${currentStream.bitrateKbps} kbps`
+        : currentStream.codecLabel;
+    }
+
+    streamSpecParts.push(sourceLabel);
     if (currentStream.cacheMode === 'disk-cache' || currentStream.fromCache) {
       streamSpecParts.push('Кэш');
     }
+
+    const tooltipParts = [sourceLabel];
+    if (currentStream.codecLabel) tooltipParts.push(currentStream.codecLabel);
+    if (currentStream.bitrateKbps) tooltipParts.push(`${currentStream.bitrateKbps} kbps`);
+    const khz = formatSampleRate(currentStream.sampleRateHz);
+    if (khz) tooltipParts.push(khz);
+    if (currentStream.engine) tooltipParts.push(`движок: ${currentStream.engine}`);
+    streamTooltip = tooltipParts.join(' · ');
   }
 
   return (
@@ -137,14 +165,22 @@ export const PlayerBar: React.FC = () => {
                       : 'Подбор чистого аудиопотока...'}
                   </span>
                 ) : currentStream ? (
-                  <span className="inline-flex items-center gap-1.5 text-[10px] text-zinc-400 truncate">
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        currentStream.providerId === 'com.enal.provider.soundcloud'
-                          ? 'bg-orange-400'
-                          : 'bg-[#10e8a0]'
-                      }`}
-                    />
+                  <span
+                    title={streamTooltip}
+                    className="inline-flex items-center gap-1.5 text-[10px] text-zinc-400 truncate max-w-full"
+                  >
+                    {qualityBadgeText && (
+                      <span
+                        data-testid="quality-badge"
+                        className={`inline-flex items-center px-1.5 py-[1px] rounded border font-semibold tracking-tight shrink-0 ${
+                          isLosslessBadge
+                            ? 'border-[#10e8a0]/40 bg-[#10e8a0]/12 text-[#10e8a0]'
+                            : 'border-white/10 bg-white/[0.04] text-zinc-300'
+                        }`}
+                      >
+                        {qualityBadgeText}
+                      </span>
+                    )}
                     <span className="truncate">{streamSpecParts.join(' · ')}</span>
                   </span>
                 ) : status === 'error' ? (

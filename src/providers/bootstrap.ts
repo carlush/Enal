@@ -4,19 +4,31 @@ import {
   RecommendationEngine,
   StreamResolver,
   setPlatformBridge,
+  type AudioQualityMode,
   type DspPlugin,
   type IntegrationPlugin
 } from '@core';
 import { DeezerMetadataProvider } from './deezer/DeezerMetadataProvider';
+import { DeezerStreamProvider } from './deezer/DeezerStreamProvider';
 import { createDesktopOrWebBridge } from './desktop-bridge';
+import { CustomHiFiStreamProvider } from './hifi/CustomHiFiStreamProvider';
 import { SoundCloudStreamProvider } from './soundcloud/SoundCloudStreamProvider';
 import { YouTubeMusicStreamProvider } from './youtube-music/YouTubeMusicStreamProvider';
+
+export interface HiFiRuntimeCapabilities {
+  audioQuality: AudioQualityMode;
+  enableDeezerHifi: boolean;
+  hasDeezerArl: boolean;
+  enableCustomHifi: boolean;
+  hifiApiUrl: string;
+}
 
 export interface EnalRuntime {
   registry: PluginRegistry;
   streamResolver: StreamResolver;
   artworkResolver: ArtworkResolver;
   recommendations: RecommendationEngine;
+  updateHiFiRuntimeState: (next: Partial<HiFiRuntimeCapabilities>) => void;
 }
 
 const builtinWebAudioDsp: DspPlugin = {
@@ -57,6 +69,13 @@ const builtinArtworkAndMediaIntegration: IntegrationPlugin = {
 };
 
 let singletonRuntime: EnalRuntime | null = null;
+const runtimeHiFiState: HiFiRuntimeCapabilities = {
+  audioQuality: 'lossless',
+  enableDeezerHifi: true,
+  hasDeezerArl: false,
+  enableCustomHifi: true,
+  hifiApiUrl: ''
+};
 
 export function getEnalRuntime(): EnalRuntime {
   if (singletonRuntime) return singletonRuntime;
@@ -65,12 +84,27 @@ export function getEnalRuntime(): EnalRuntime {
 
   const registry = new PluginRegistry();
   registry.registerMetadataProvider(new DeezerMetadataProvider(), { enabled: true });
+  registry.registerAudioStreamProvider(
+    new DeezerStreamProvider(() => ({
+      enabled: runtimeHiFiState.enableDeezerHifi,
+      hasDeezerArl: runtimeHiFiState.hasDeezerArl
+    })),
+    { enabled: true }
+  );
+  registry.registerAudioStreamProvider(
+    new CustomHiFiStreamProvider(() => ({
+      enabled: runtimeHiFiState.enableCustomHifi,
+      hifiApiUrl: runtimeHiFiState.hifiApiUrl
+    })),
+    { enabled: true }
+  );
   registry.registerAudioStreamProvider(new YouTubeMusicStreamProvider(), { enabled: true });
   registry.registerAudioStreamProvider(new SoundCloudStreamProvider(), { enabled: true });
   registry.registerDspPlugin(builtinWebAudioDsp, { enabled: true });
   registry.registerIntegrationPlugin(builtinArtworkAndMediaIntegration, { enabled: true });
 
   const streamResolver = new StreamResolver(registry);
+  streamResolver.setQualityMode(runtimeHiFiState.audioQuality);
   const artworkResolver = new ArtworkResolver();
   const recommendations = new RecommendationEngine();
 
@@ -78,7 +112,13 @@ export function getEnalRuntime(): EnalRuntime {
     registry,
     streamResolver,
     artworkResolver,
-    recommendations
+    recommendations,
+    updateHiFiRuntimeState: (next) => {
+      Object.assign(runtimeHiFiState, next);
+      if (next.audioQuality) {
+        streamResolver.setQualityMode(next.audioQuality);
+      }
+    }
   };
   return singletonRuntime;
 }

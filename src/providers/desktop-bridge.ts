@@ -2,10 +2,13 @@ import type {
   AppSettings,
   DiagnosticsReport,
   EngineStatus,
+  HiFiConnectionTestReport,
   HttpRequestOptions,
   HttpResponse,
   MediaKeyAction,
   PlatformBridge,
+  SecretKeyName,
+  SecretStatus,
   YtDlpResolveRequest,
   YtDlpResolveResponse
 } from '@core';
@@ -18,6 +21,14 @@ declare global {
       resolveAudioWithEngine(req: YtDlpResolveRequest): Promise<YtDlpResolveResponse>;
       getSettings(): Promise<AppSettings>;
       saveSettings(settings: AppSettings): Promise<AppSettings>;
+      getSecretStatus(): Promise<SecretStatus>;
+      setSecret(key: SecretKeyName, value: string): Promise<SecretStatus>;
+      clearSecret(key: SecretKeyName): Promise<SecretStatus>;
+      testHiFiConnections(params?: {
+        deezerArl?: string;
+        hifiApiUrl?: string;
+        hifiApiToken?: string;
+      }): Promise<HiFiConnectionTestReport>;
       getEngineStatus(): Promise<EngineStatus>;
       updateAudioEngine(): Promise<EngineStatus>;
       clearAudioDiskCache(): Promise<EngineStatus>;
@@ -53,6 +64,19 @@ export function createDesktopOrWebBridge(): PlatformBridge {
       getSettings: () => native.getSettings(),
       saveSettings: (settings) =>
         native.saveSettings(settings).catch((e) => {
+          throw cleanIpcError(e);
+        }),
+      getSecretStatus: () => native.getSecretStatus(),
+      setSecret: (key, value) =>
+        native.setSecret(key, value).catch((e) => {
+          throw cleanIpcError(e);
+        }),
+      clearSecret: (key) =>
+        native.clearSecret(key).catch((e) => {
+          throw cleanIpcError(e);
+        }),
+      testHiFiConnections: (params) =>
+        native.testHiFiConnections(params).catch((e) => {
           throw cleanIpcError(e);
         }),
       getEngineStatus: () => native.getEngineStatus(),

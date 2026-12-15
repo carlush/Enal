@@ -269,6 +269,7 @@ export class DeezerMetadataProvider implements MetadataProvider {
       explicit: raw.explicit_lyrics,
       rank: raw.rank,
       trackNumber: raw.track_position,
+      isrc: raw.isrc,
       previewUrl: raw.preview,
       externalUrl: raw.link
     };
