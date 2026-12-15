@@ -660,7 +660,7 @@ export class YtDlpEngine {
   ): Promise<{ candidate: YtmSongCandidate; score: number }> {
     const cleanArtist = stripParentheticals(req.artist);
     const cleanTitle = stripParentheticals(req.title);
-    const query = `ytsearch5:${cleanArtist} - ${cleanTitle} Topic`;
+    const query = `ytsearch5:${cleanArtist} - ${cleanTitle}`;
     const commonArgs = await this.buildCommonArgs(settings, 'https://www.youtube.com');
 
     const searchJson = await this.runYtDlpJson<YtDlpPlaylistJson>(

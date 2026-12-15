@@ -1,7 +1,7 @@
 {
   "name": "enal",
   "productName": "Enal",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "type": "module",
   "description": "Enal — cross-platform music player with modular provider & plugin architecture",

@@ -206,7 +206,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     eq.high.gain.setTargetAtTime(curve.high, ctx.currentTime, 0.04);
   }, [settings.dspPreset]);
 
-  // Ленивая подгрузка 3K–4K обложки для текущего играющего трека
+  // Ленивая подгрузка 3K-обложки ТОЛЬКО когда открыт Cinema Mode (чтобы не грузить сеть при обычном переключении треков)
   useEffect(() => {
     if (!currentTrack) {
       setUltraArtworkUrl(undefined);
@@ -214,16 +214,24 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return;
     }
 
+    const fallbackArt =
+      currentTrack.artwork?.ultra ?? currentTrack.coverXl ?? getTrackHqUrl(currentTrack);
+
+    if (!isCinemaOpen) {
+      setUltraArtworkUrl(fallbackArt);
+      setIsLoadingUltraArt(false);
+      return;
+    }
+
     let cancelled = false;
-    const fallbackHq = getTrackHqUrl(currentTrack);
-    setUltraArtworkUrl(currentTrack.artwork?.ultra ?? fallbackHq);
+    setUltraArtworkUrl(fallbackArt);
     setIsLoadingUltraArt(true);
 
     artworkResolver
       .resolveUltraArtwork(currentTrack)
       .then((url) => {
         if (cancelled) return;
-        setUltraArtworkUrl(url ?? fallbackHq);
+        setUltraArtworkUrl(url ?? fallbackArt);
         setIsLoadingUltraArt(false);
       })
       .catch(() => {
@@ -233,7 +241,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => {
       cancelled = true;
     };
-  }, [currentTrack, artworkResolver]);
+  }, [currentTrack, isCinemaOpen, artworkResolver]);
 
   const setVolume = useCallback((value: number) => {
     const clamped = Math.min(1, Math.max(0, value));

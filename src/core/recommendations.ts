@@ -2,6 +2,7 @@ import type { MetadataProvider } from './providers';
 import type { Album, Artist, Playlist, Track } from './types';
 
 const TASTE_STORAGE_KEY = 'enal:taste-profile:v1';
+const HOME_FEED_CACHE_TTL_MS = 5 * 60 * 1000;
 
 interface ArtistTasteEntry {
   id: string;
@@ -82,13 +83,20 @@ function pickCollageCovers(tracks: Track[]): string[] {
 export class RecommendationEngine {
   private profile: TasteProfile;
   private readonly generatedMixCache = new Map<string, Playlist>();
+  private homeFeedCache: { data: HomeFeedData; expiresAt: number } | null = null;
+  private homeFeedInFlight: Promise<HomeFeedData> | null = null;
 
   constructor() {
     this.profile = readProfile();
   }
 
+  invalidateHomeFeedCache(): void {
+    this.homeFeedCache = null;
+  }
+
   recordLike(track: Track, liked: boolean): void {
     this.updateArtistScore(track, liked ? 3 : -2);
+    this.invalidateHomeFeedCache();
   }
 
   recordTrackCompletion(track: Track, listenedSec: number): void {
@@ -157,7 +165,37 @@ export class RecommendationEngine {
     writeProfile(this.profile);
   }
 
-  async buildHomeFeed(provider: MetadataProvider): Promise<HomeFeedData> {
+  async buildHomeFeed(
+    provider: MetadataProvider,
+    options?: { forceRefresh?: boolean }
+  ): Promise<HomeFeedData> {
+    if (options?.forceRefresh) {
+      this.invalidateHomeFeedCache();
+    } else if (this.homeFeedCache && this.homeFeedCache.expiresAt > Date.now()) {
+      return this.homeFeedCache.data;
+    } else if (this.homeFeedInFlight) {
+      return this.homeFeedInFlight;
+    }
+
+    const task = this.computeHomeFeed(provider)
+      .then((data) => {
+        this.homeFeedCache = {
+          data,
+          expiresAt: Date.now() + HOME_FEED_CACHE_TTL_MS
+        };
+        return data;
+      })
+      .finally(() => {
+        if (this.homeFeedInFlight === task) {
+          this.homeFeedInFlight = null;
+        }
+      });
+
+    this.homeFeedInFlight = task;
+    return task;
+  }
+
+  private async computeHomeFeed(provider: MetadataProvider): Promise<HomeFeedData> {
     const charts = await provider.getCharts(20);
     const topTasteArtists = this.getTopArtists(3);
 

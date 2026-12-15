@@ -144,7 +144,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({ artistId }) => {
       <div className="relative overflow-hidden px-6 pt-8 pb-7 bg-gradient-to-b from-[#10e8a0]/12 via-white/[0.03] to-transparent">
         <div className="flex flex-col sm:flex-row items-center sm:items-end gap-6">
           <img
-            src={getArtistHqUrl(artist)}
+            src={artist.pictureXl ?? getArtistHqUrl(artist)}
             alt={artist.name}
             className="w-40 h-40 sm:w-48 sm:h-48 rounded-full object-cover shadow-[0_20px_60px_rgba(0,0,0,0.7)] shrink-0 border-2 border-white/10"
           />

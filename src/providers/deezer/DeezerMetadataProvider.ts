@@ -1,5 +1,6 @@
 import {
   getPlatformBridge,
+  normalizeSearchText,
   rankArtistsByPopularity,
   upgradeDeezerArtworkUrl,
   type Album,
@@ -30,7 +31,7 @@ export const DEEZER_MANIFEST: PluginManifest = {
   name: 'Deezer Metadata',
   version: '0.1.1',
   description:
-    'Поиск треков, альбомов, артистов, чартов, жанров, радиостанций и обложек до 1800px через публичный Deezer API.',
+    'Поиск треков, альбомов, артистов, чартов, жанров, радиостанций и обложек до 1000px через публичный Deezer API.',
   author: 'Enal Core',
   capabilities: ['metadata'],
   platforms: ['desktop', 'android', 'web'],
@@ -255,16 +256,59 @@ export class DeezerMetadataProvider implements MetadataProvider {
         pictureSmall: g.picture_small,
         pictureMedium: g.picture_medium,
         pictureLarge: g.picture_big,
-        pictureXl: upgradeDeezerArtworkUrl(g.picture_xl ?? g.picture_big, 1200)
+        pictureXl: upgradeDeezerArtworkUrl(g.picture_xl ?? g.picture_big, 1000, 85)
       }));
   }
 
-  async getGenrePlaylists(_genreId: string, genreName?: string): Promise<Playlist[]> {
-    const query = genreName?.trim() || 'top hits';
-    const data = await this.requestJson<DeezerListResponse<DeezerPlaylistRaw>>(
-      `/search/playlist?q=${encodeURIComponent(query)}&limit=12`
-    );
-    return (data.data ?? []).map((item) => this.mapPlaylist(item));
+  async getGenrePlaylists(genreId: string, genreName?: string): Promise<Playlist[]> {
+    const rawId = this.stripPrefix(genreId);
+    let curated: Playlist[] = [];
+
+    if (rawId) {
+      try {
+        const chartData = await this.requestJson<DeezerListResponse<DeezerPlaylistRaw>>(
+          `/chart/${encodeURIComponent(rawId)}/playlists?limit=20`
+        );
+        curated = this.curateGenrePlaylists(chartData.data ?? []);
+      } catch {
+        curated = [];
+      }
+    }
+
+    if (curated.length === 0) {
+      const query = `${genreName?.trim() || 'top'} hits`;
+      const searchData = await this.requestJson<DeezerListResponse<DeezerPlaylistRaw>>(
+        `/search/playlist?q=${encodeURIComponent(query)}&limit=25`
+      );
+      curated = this.curateGenrePlaylists(searchData.data ?? []);
+    }
+
+    return curated;
+  }
+
+  private curateGenrePlaylists(rawList: DeezerPlaylistRaw[]): Playlist[] {
+    const filtered = rawList.filter((item) => (item.nb_tracks ?? 0) >= 15);
+    const sorted = [...filtered].sort((a, b) => {
+      const aOfficial = (a.user?.name ?? '').toLowerCase().includes('deezer') ? 1 : 0;
+      const bOfficial = (b.user?.name ?? '').toLowerCase().includes('deezer') ? 1 : 0;
+      if (aOfficial !== bOfficial) return bOfficial - aOfficial;
+      return (b.nb_tracks ?? 0) - (a.nb_tracks ?? 0);
+    });
+
+    const seenIds = new Set<string>();
+    const seenTitles = new Set<string>();
+    const result: Playlist[] = [];
+
+    for (const raw of sorted) {
+      const mapped = this.mapPlaylist(raw);
+      const titleKey = normalizeSearchText(mapped.title) || mapped.id;
+      if (seenIds.has(mapped.id) || seenTitles.has(titleKey)) continue;
+      seenIds.add(mapped.id);
+      seenTitles.add(titleKey);
+      result.push(mapped);
+    }
+
+    return result;
   }
 
   async getPlaylist(playlistId: string): Promise<Playlist> {
@@ -279,7 +323,7 @@ export class DeezerMetadataProvider implements MetadataProvider {
     return id.startsWith('deezer:') ? id.slice('deezer:'.length) : id;
   }
 
-  private buildCoverFromMd5(md5: string | undefined, size: number, quality = 80): string | undefined {
+  private buildCoverFromMd5(md5: string | undefined, size: number, quality = 85): string | undefined {
     if (!md5) return undefined;
     return `https://e-cdns-images.dzcdn.net/images/cover/${md5}/${size}x${size}-000000-${quality}-0-0.jpg`;
   }
@@ -293,11 +337,13 @@ export class DeezerMetadataProvider implements MetadataProvider {
         ? [{ id: `deezer:${raw.artist.id}`, name: raw.artist.name }]
         : [];
 
-    const coverSmall = raw.album?.cover_small ?? this.buildCoverFromMd5(md5, 56);
-    const coverMedium = raw.album?.cover_medium ?? this.buildCoverFromMd5(md5, 250);
-    const coverLarge = raw.album?.cover_big ?? this.buildCoverFromMd5(md5, 500);
-    const coverXl = raw.album?.cover_xl ?? this.buildCoverFromMd5(md5, 1000);
-    const hq = upgradeDeezerArtworkUrl(coverXl ?? coverLarge, 1800) ?? this.buildCoverFromMd5(md5, 1800, 100);
+    const coverSmall = raw.album?.cover_small ?? this.buildCoverFromMd5(md5, 56, 80);
+    const coverMedium = raw.album?.cover_medium ?? this.buildCoverFromMd5(md5, 250, 80);
+    const coverLarge = raw.album?.cover_big ?? this.buildCoverFromMd5(md5, 500, 85);
+    const hq = upgradeDeezerArtworkUrl(coverLarge, 500, 85) ?? coverLarge;
+    const coverXl =
+      upgradeDeezerArtworkUrl(raw.album?.cover_xl ?? coverLarge, 1000, 85) ??
+      this.buildCoverFromMd5(md5, 1000, 85);
 
     return {
       id: `deezer:${sourceId}`,
@@ -312,12 +358,12 @@ export class DeezerMetadataProvider implements MetadataProvider {
       durationSec: Number(raw.duration ?? 0),
       artwork: {
         thumb: coverMedium ?? coverLarge ?? coverSmall,
-        hq: hq ?? coverXl ?? coverLarge
+        hq: hq ?? coverMedium
       },
       coverSmall,
       coverMedium,
       coverLarge,
-      coverXl: hq ?? coverXl,
+      coverXl: coverXl ?? raw.album?.cover_xl,
       explicit: raw.explicit_lyrics,
       rank: raw.rank,
       trackNumber: raw.track_position,
@@ -329,11 +375,13 @@ export class DeezerMetadataProvider implements MetadataProvider {
 
   private mapAlbum(raw: DeezerAlbumRaw): Album {
     const sourceId = String(raw.id);
-    const coverSmall = raw.cover_small ?? this.buildCoverFromMd5(raw.md5_image, 56);
-    const coverMedium = raw.cover_medium ?? this.buildCoverFromMd5(raw.md5_image, 250);
-    const coverLarge = raw.cover_big ?? this.buildCoverFromMd5(raw.md5_image, 500);
-    const coverXl = raw.cover_xl ?? this.buildCoverFromMd5(raw.md5_image, 1000);
-    const hq = upgradeDeezerArtworkUrl(coverXl ?? coverLarge, 1800) ?? this.buildCoverFromMd5(raw.md5_image, 1800, 100);
+    const coverSmall = raw.cover_small ?? this.buildCoverFromMd5(raw.md5_image, 56, 80);
+    const coverMedium = raw.cover_medium ?? this.buildCoverFromMd5(raw.md5_image, 250, 80);
+    const coverLarge = raw.cover_big ?? this.buildCoverFromMd5(raw.md5_image, 500, 85);
+    const hq = upgradeDeezerArtworkUrl(coverLarge, 500, 85) ?? coverLarge;
+    const coverXl =
+      upgradeDeezerArtworkUrl(raw.cover_xl ?? coverLarge, 1000, 85) ??
+      this.buildCoverFromMd5(raw.md5_image, 1000, 85);
 
     return {
       id: `deezer:${sourceId}`,
@@ -344,12 +392,12 @@ export class DeezerMetadataProvider implements MetadataProvider {
       artistId: raw.artist?.id ? `deezer:${raw.artist.id}` : undefined,
       artwork: {
         thumb: coverMedium ?? coverLarge ?? coverSmall,
-        hq: hq ?? coverXl ?? coverLarge
+        hq: hq ?? coverMedium
       },
       coverSmall,
       coverMedium,
       coverLarge,
-      coverXl: hq ?? coverXl,
+      coverXl: coverXl ?? raw.cover_xl,
       releaseDate: raw.release_date,
       recordType: raw.record_type,
       explicit: raw.explicit_lyrics,
@@ -362,7 +410,9 @@ export class DeezerMetadataProvider implements MetadataProvider {
 
   private mapArtist(raw: DeezerArtistRaw): Artist {
     const sourceId = String(raw.id);
-    const hq = upgradeDeezerArtworkUrl(raw.picture_xl ?? raw.picture_big, 1800);
+    const pictureLarge =
+      raw.picture_big ?? upgradeDeezerArtworkUrl(raw.picture_xl ?? raw.picture_medium, 500, 85);
+    const pictureXl = upgradeDeezerArtworkUrl(raw.picture_xl ?? raw.picture_big, 1000, 85);
     return {
       id: `deezer:${sourceId}`,
       sourceId,
@@ -370,8 +420,8 @@ export class DeezerMetadataProvider implements MetadataProvider {
       name: raw.name,
       pictureSmall: raw.picture_small,
       pictureMedium: raw.picture_medium,
-      pictureLarge: raw.picture_big,
-      pictureXl: hq ?? raw.picture_xl,
+      pictureLarge,
+      pictureXl: pictureXl ?? raw.picture_xl,
       fans: raw.nb_fan,
       albumCount: raw.nb_album
     };
@@ -379,7 +429,9 @@ export class DeezerMetadataProvider implements MetadataProvider {
 
   private mapPlaylist(raw: DeezerPlaylistRaw): Playlist {
     const sourceId = String(raw.id);
-    const hq = upgradeDeezerArtworkUrl(raw.picture_xl ?? raw.picture_big, 1800);
+    const coverLarge =
+      raw.picture_big ?? upgradeDeezerArtworkUrl(raw.picture_xl ?? raw.picture_medium, 500, 85);
+    const coverXl = upgradeDeezerArtworkUrl(raw.picture_xl ?? raw.picture_big, 1000, 85);
     return {
       id: `deezer:${sourceId}`,
       sourceId,
@@ -389,8 +441,8 @@ export class DeezerMetadataProvider implements MetadataProvider {
       creator: raw.user?.name,
       coverSmall: raw.picture_small,
       coverMedium: raw.picture_medium,
-      coverLarge: raw.picture_big,
-      coverXl: hq ?? raw.picture_xl,
+      coverLarge,
+      coverXl: coverXl ?? raw.picture_xl,
       trackCount: raw.nb_tracks
     };
   }

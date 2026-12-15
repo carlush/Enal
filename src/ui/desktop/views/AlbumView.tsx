@@ -134,7 +134,7 @@ export const AlbumView: React.FC<AlbumViewProps> = ({ albumId, initialEditions }
       <div className="relative overflow-hidden px-6 pt-8 pb-7 bg-gradient-to-b from-white/[0.08] via-white/[0.03] to-transparent">
         <div className="flex flex-col sm:flex-row items-start sm:items-end gap-6">
           <img
-            src={getAlbumHqUrl(album)}
+            src={album.coverXl ?? getAlbumHqUrl(album)}
             alt={album.title}
             className="w-44 h-44 sm:w-52 sm:h-52 rounded-2xl object-cover shadow-[0_20px_60px_rgba(0,0,0,0.65)] shrink-0 bg-zinc-800"
           />

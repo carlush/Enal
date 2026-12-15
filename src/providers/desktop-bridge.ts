@@ -108,7 +108,7 @@ export function createDesktopOrWebBridge(): PlatformBridge {
       window.open(url, '_blank', 'noopener,noreferrer');
     },
     async getAppVersion(): Promise<string> {
-      return '0.1.1';
+      return '0.1.5';
     }
   };
 }

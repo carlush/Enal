@@ -10,6 +10,7 @@ import { electronFetch, formatNetworkError } from './net-fetch';
 import type { StreamRegistrationPayload } from './ytdlp-engine';
 
 const YTM_SEARCH_URL = 'https://music.youtube.com/youtubei/v1/search?prettyPrint=false';
+const YT_SEARCH_URL = 'https://www.youtube.com/youtubei/v1/search?prettyPrint=false';
 const YT_PLAYER_URL = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
 const YTM_SONGS_FILTER_PARAMS = 'EgWKAQIIAWoMEAMQBBAJEAoQBRAV';
 const TRACK_MATCHES_MAX_ENTRIES = 2000;
@@ -132,7 +133,13 @@ export const ANTI_STUDIO_KEYWORDS = [
   'karaoke',
   'instrumental',
   'slowed',
-  'sped up'
+  'sped up',
+  'full album',
+  'full lp',
+  'album stream',
+  'compilation',
+  'megamix',
+  '1 hour'
 ];
 
 export interface InnerTubeStage1Result {
@@ -334,50 +341,85 @@ export class InnerTubeAudioPlayer {
     req: YtDlpResolveRequest,
     excludeSet: Set<string>
   ): Promise<InnerTubeStage1Result> {
-    const cached = this.getCachedMatch(req.trackId);
+    const cached = !req.forceRefresh ? this.getCachedMatch(req.trackId) : undefined;
     if (cached && !excludeSet.has(cached.videoId)) {
-      return {
-        candidate: {
-          id: cached.videoId,
-          title: cached.title,
-          artist: cached.channel,
-          channel: cached.channel,
-          album: cached.album,
-          durationSec: cached.durationSec,
-          isTopic: cached.channel.toLowerCase().includes('topic'),
-          isYtmSong: true
-        },
-        score: cached.score ?? 120,
-        visitorData: this.cachedVisitorData,
-        searchMs: 0,
-        fromMatchCache: true
-      };
+      if (isDurationMismatch(req.durationSec, cached.durationSec)) {
+        // Удаляем залипший в кэше полный альбом / ролик с несовпадающей длительностью
+        this.deleteMatch(req.trackId);
+        excludeSet.add(cached.videoId);
+      } else {
+        return {
+          candidate: {
+            id: cached.videoId,
+            title: cached.title,
+            artist: cached.channel,
+            channel: cached.channel,
+            album: cached.album,
+            durationSec: cached.durationSec,
+            isTopic: cached.channel.toLowerCase().includes('topic'),
+            isYtmSong: true
+          },
+          score: cached.score ?? 120,
+          visitorData: this.cachedVisitorData,
+          searchMs: 0,
+          fromMatchCache: true
+        };
+      }
     }
 
     const searchStart = Date.now();
     const cleanArtist = stripParentheticals(req.artist);
     const cleanTitle = stripParentheticals(req.title);
     const cleanAlbum = req.album ? sanitizeAlbumHint(req.album) : '';
+    const baseQuery = `${cleanArtist} ${cleanTitle}`.trim();
 
-    const primaryQuery = cleanAlbum
-      ? `${cleanArtist} ${cleanTitle} ${cleanAlbum}`
-      : `${cleanArtist} ${cleanTitle}`;
+    const primaryQuery = cleanAlbum ? `${baseQuery} ${cleanAlbum}` : baseQuery;
 
-    let ytmSearch = await this.searchYtmSongs(primaryQuery);
+    // 1. Первый проход: строгая вкладка YouTube Music «Songs»
+    let ytmSearch = await this.searchYtmSongs(primaryQuery, YTM_SONGS_FILTER_PARAMS);
     let ranked = rankCandidates(ytmSearch.candidates, req, excludeSet);
 
-    // Если запрос с альбомом не дал уверенного студийного кандидата — повторяем без альбома
     if (cleanAlbum && (ranked.length === 0 || ranked[0].score < 45)) {
-      const fallbackSearch = await this.searchYtmSongs(`${cleanArtist} ${cleanTitle}`);
-      if (fallbackSearch.visitorData) {
-        ytmSearch.visitorData = fallbackSearch.visitorData;
-      }
-      const fallbackRanked = rankCandidates(fallbackSearch.candidates, req, excludeSet);
+      const noAlbumSearch = await this.searchYtmSongs(baseQuery, YTM_SONGS_FILTER_PARAMS);
+      if (noAlbumSearch.visitorData) ytmSearch.visitorData = noAlbumSearch.visitorData;
+      const noAlbumRanked = rankCandidates(noAlbumSearch.candidates, req, excludeSet);
       if (
-        fallbackRanked.length > 0 &&
-        (ranked.length === 0 || fallbackRanked[0].score > ranked[0].score)
+        noAlbumRanked.length > 0 &&
+        (ranked.length === 0 || noAlbumRanked[0].score > ranked[0].score)
       ) {
-        ranked = fallbackRanked;
+        ranked = noAlbumRanked;
+      }
+    }
+
+    // 2. Если вкладка «Songs» не дала студийного кандидата с score > -500 — проход без фильтра «Songs» (YTM + YT /search для инди/лоу-фай)
+    if (ranked.length === 0 || ranked[0].score <= -500) {
+      try {
+        const unfilteredYtm = await this.searchYtmSongs(baseQuery, undefined);
+        if (unfilteredYtm.visitorData) ytmSearch.visitorData = unfilteredYtm.visitorData;
+        const unfilteredRanked = rankCandidates(unfilteredYtm.candidates, req, excludeSet);
+        if (
+          unfilteredRanked.length > 0 &&
+          (ranked.length === 0 || unfilteredRanked[0].score > ranked[0].score)
+        ) {
+          ranked = unfilteredRanked;
+        }
+      } catch {
+        // Пробуем стандартный YouTube /search ниже
+      }
+    }
+
+    if (ranked.length === 0 || ranked[0].score <= -500) {
+      try {
+        const ytGeneral = await this.searchYoutubeGeneral(baseQuery);
+        if (ytGeneral.visitorData && !ytmSearch.visitorData) {
+          ytmSearch.visitorData = ytGeneral.visitorData;
+        }
+        const ytRanked = rankCandidates(ytGeneral.candidates, req, excludeSet);
+        if (ytRanked.length > 0 && (ranked.length === 0 || ytRanked[0].score > ranked[0].score)) {
+          ranked = ytRanked;
+        }
+      } catch {
+        // Ошибку вернём единым исключением ниже
       }
     }
 
@@ -385,7 +427,7 @@ export class InnerTubeAudioPlayer {
 
     if (ranked.length === 0 || ranked[0].score <= -500) {
       throw new Error(
-        `YouTube Music Songs не нашёл подходящую студийную версию для «${req.artist} — ${req.title}»`
+        `YouTube Music не нашёл подходящую версию для «${req.artist} — ${req.title}»`
       );
     }
 
@@ -404,7 +446,8 @@ export class InnerTubeAudioPlayer {
   }
 
   private async searchYtmSongs(
-    query: string
+    query: string,
+    params: string | undefined = YTM_SONGS_FILTER_PARAMS
   ): Promise<{ candidates: YtmSongCandidate[]; visitorData?: string }> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
@@ -429,7 +472,7 @@ export class InnerTubeAudioPlayer {
             }
           },
           query,
-          params: YTM_SONGS_FILTER_PARAMS
+          ...(params ? { params } : {})
         }),
         signal: controller.signal
       });
@@ -447,10 +490,58 @@ export class InnerTubeAudioPlayer {
         this.cachedVisitorData = visitorData;
       }
 
-      const candidates = extractYtmSongsFromResponse(json);
+      const candidates = extractSearchCandidates(json, Boolean(params));
       return { candidates, visitorData };
     } catch (err) {
       throw new Error(`InnerTube /search ошибка: ${formatNetworkError(err)}`, { cause: err });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async searchYoutubeGeneral(
+    query: string
+  ): Promise<{ candidates: YtmSongCandidate[]; visitorData?: string }> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+
+    try {
+      const res = await electronFetch(YT_SEARCH_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Origin: 'https://www.youtube.com',
+          Referer: 'https://www.youtube.com/'
+        },
+        body: JSON.stringify({
+          context: {
+            client: {
+              clientName: 'WEB',
+              clientVersion: '2.20241218.01.00',
+              hl: 'en',
+              gl: 'US'
+            }
+          },
+          query
+        }),
+        signal: controller.signal
+      });
+
+      if (!res.ok) {
+        throw new Error(`YT search HTTP ${res.status}`);
+      }
+
+      const json = (await res.json()) as {
+        responseContext?: { visitorData?: string };
+      };
+
+      const visitorData = json?.responseContext?.visitorData;
+      const candidates = extractSearchCandidates(json, false);
+      return { candidates, visitorData };
+    } catch (err) {
+      throw new Error(`YouTube /search ошибка: ${formatNetworkError(err)}`, { cause: err });
     } finally {
       clearTimeout(timer);
     }
@@ -633,7 +724,7 @@ function parseFormatMetadata(format: InnerTubeAdaptiveFormat): {
   };
 }
 
-function extractYtmSongsFromResponse(root: unknown): YtmSongCandidate[] {
+function extractSearchCandidates(root: unknown, isYtmSongsTab = true): YtmSongCandidate[] {
   const results: YtmSongCandidate[] = [];
   const seenIds = new Set<string>();
 
@@ -697,11 +788,9 @@ function extractYtmSongsFromResponse(root: unknown): YtmSongCandidate[] {
         }
 
         const nonDurParts = metaParts.filter((_, idx) => idx !== durationIdx);
-        // Убираем служебный префикс "Song" / "Песня", если он встречается в первой колонке
-        if (
-          nonDurParts.length > 1 &&
-          /^(song|песня|video|видео)$/i.test(nonDurParts[0])
-        ) {
+        let isExplicitSong = isYtmSongsTab;
+        if (nonDurParts.length > 1 && /^(song|песня|video|видео)$/i.test(nonDurParts[0])) {
+          isExplicitSong = /^(song|песня)$/i.test(nonDurParts[0]);
           nonDurParts.shift();
         }
 
@@ -714,13 +803,54 @@ function extractYtmSongsFromResponse(root: unknown): YtmSongCandidate[] {
             id: videoId,
             title,
             artist,
-            channel: artist ? `${artist} - Topic` : '',
+            channel: isExplicitSong && artist ? `${artist} - Topic` : artist,
             album,
             durationSec,
-            isTopic: true,
-            isYtmSong: true
+            isTopic: isExplicitSong || artist.toLowerCase().includes('topic'),
+            isYtmSong: isExplicitSong
           });
         }
+      }
+    }
+
+    const videoRenderer = obj.videoRenderer as
+      | {
+          videoId?: string;
+          title?: { runs?: Array<{ text?: string }>; simpleText?: string };
+          ownerText?: { runs?: Array<{ text?: string }> };
+          longBylineText?: { runs?: Array<{ text?: string }> };
+          lengthText?: { simpleText?: string };
+        }
+      | undefined;
+
+    if (videoRenderer?.videoId && !seenIds.has(videoRenderer.videoId)) {
+      const title =
+        (videoRenderer.title?.runs ?? []).map((r) => r.text ?? '').join('').trim() ||
+        videoRenderer.title?.simpleText?.trim() ||
+        '';
+      const channel = (
+        videoRenderer.ownerText?.runs ??
+        videoRenderer.longBylineText?.runs ??
+        []
+      )
+        .map((r) => r.text ?? '')
+        .join('')
+        .trim();
+      const durationSec = videoRenderer.lengthText?.simpleText
+        ? parseDurationText(videoRenderer.lengthText.simpleText)
+        : 0;
+
+      if (title) {
+        seenIds.add(videoRenderer.videoId);
+        results.push({
+          id: videoRenderer.videoId,
+          title,
+          artist: channel,
+          channel,
+          durationSec,
+          isTopic: channel.toLowerCase().includes('topic'),
+          isYtmSong: false
+        });
       }
     }
 
@@ -754,13 +884,27 @@ export function extractTitleCore(value: string): string {
   );
 }
 
+export function isDurationMismatch(
+  reqDurationSec: number,
+  candidateDurationSec: number
+): boolean {
+  if (reqDurationSec <= 0 || candidateDurationSec <= 0) return false;
+  const maxAllowedDiff = Math.max(30, reqDurationSec * 0.35);
+  return Math.abs(reqDurationSec - candidateDurationSec) > maxAllowedDiff;
+}
+
 /**
- * Жёсткий анти-концертный скоринг студийных версий, защита ядра названия и сверка длительности с Deezer.
+ * Жёсткий анти-концертный скоринг студийных версий, защита ядра названия и гейт длительности относительно Deezer.
  */
 export function scoreStudioCandidate(
   candidate: YtmSongCandidate,
   req: YtDlpResolveRequest
 ): number {
+  // Жёсткий гейт по длительности: мгновенная дисквалификация полных альбомов / часовых миксов
+  if (isDurationMismatch(req.durationSec, candidate.durationSec)) {
+    return -10000;
+  }
+
   const reqTitleNorm = normalizeText(req.title);
   const reqTitleCore = extractTitleCore(req.title);
   const reqArtistNorm = normalizeText(req.artist);
@@ -772,10 +916,19 @@ export function scoreStudioCandidate(
   const candArtistNorm = normalizeText(candidate.artist);
   const candAlbumNorm = normalizeText(stripParentheticals(candidate.album ?? ''));
 
+  // Для обычных YouTube-роликов формата "Artist - Title" учитываем ядро без имени артиста
+  const candTitleWithoutArtist =
+    reqArtistNorm && candTitleCore.includes(reqArtistNorm)
+      ? candTitleCore.replace(reqArtistNorm, ' ').replace(/\s+/g, ' ').trim()
+      : '';
+
   let score = 0;
 
   // Жёсткая защита ядра названия: при пересечении значимых слов < 60% штраф -2000 даже для "- Topic"
-  const coreOverlap = tokenOverlap(reqTitleCore, candTitleCore);
+  const coreOverlap = Math.max(
+    tokenOverlap(reqTitleCore, candTitleCore),
+    candTitleWithoutArtist ? tokenOverlap(reqTitleCore, candTitleWithoutArtist) : 0
+  );
   if (reqTitleCore && coreOverlap < 0.6) {
     score -= 2000;
   }
@@ -785,9 +938,16 @@ export function scoreStudioCandidate(
   if (candidate.isTopic || candChannelNorm.includes('topic')) score += 35;
 
   // Совпадение названия трека
-  if (candTitleNorm === reqTitleNorm || (reqTitleCore && candTitleCore === reqTitleCore)) {
+  const effectiveCandTitle = candTitleWithoutArtist || candTitleCore;
+  if (
+    candTitleNorm === reqTitleNorm ||
+    (reqTitleCore && (candTitleCore === reqTitleCore || effectiveCandTitle === reqTitleCore))
+  ) {
     score += 55;
-  } else if (candTitleCore.includes(reqTitleCore) && reqTitleCore.length > 2) {
+  } else if (
+    reqTitleCore.length > 2 &&
+    (candTitleCore.includes(reqTitleCore) || effectiveCandTitle.includes(reqTitleCore))
+  ) {
     score += 36;
   } else {
     score += Math.round(coreOverlap * 32);

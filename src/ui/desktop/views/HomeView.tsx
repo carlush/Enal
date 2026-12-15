@@ -118,28 +118,31 @@ export const HomeView: React.FC = () => {
   const albumsScrollRef = useRef<HTMLDivElement | null>(null);
   const artistsScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const loadFeed = useCallback(async () => {
-    const provider = registry.getPrimaryMetadataProvider();
-    if (!provider) {
-      setError('Провайдер метаданных отключён. Включите Deezer Metadata в разделе «Плагины».');
-      setLoading(false);
-      return;
-    }
+  const loadFeed = useCallback(
+    async (forceRefresh = false) => {
+      const provider = registry.getPrimaryMetadataProvider();
+      if (!provider) {
+        setError('Провайдер метаданных отключён. Включите Deezer Metadata в разделе «Плагины».');
+        setLoading(false);
+        return;
+      }
 
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await recommendations.buildHomeFeed(provider);
-      setFeed(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось загрузить главную витрину');
-    } finally {
-      setLoading(false);
-    }
-  }, [recommendations, registry]);
+      setLoading(true);
+      setError(null);
+      try {
+        const data = await recommendations.buildHomeFeed(provider, { forceRefresh });
+        setFeed(data);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Не удалось загрузить главную витрину');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [recommendations, registry]
+  );
 
   useEffect(() => {
-    void loadFeed();
+    void loadFeed(false);
   }, [loadFeed]);
 
   const handlePlayMix = (mix: Playlist, e: React.MouseEvent) => {
@@ -214,7 +217,7 @@ export const HomeView: React.FC = () => {
         <p className="text-sm text-zinc-400 mt-1 max-w-md">{error}</p>
         <button
           type="button"
-          onClick={() => void loadFeed()}
+          onClick={() => void loadFeed(true)}
           className="mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#10e8a0] hover:bg-[#2bf0ae] text-zinc-950 text-sm font-semibold cursor-pointer"
         >
           <RefreshCw className="w-4 h-4" />

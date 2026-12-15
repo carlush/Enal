@@ -92,7 +92,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({ playlistId }) => {
 
   const tracks = playlist.tracks ?? [];
   const collage = playlist.collageCovers ?? [];
-  const hqCover = getPlaylistHqUrl(playlist);
+  const hqCover = playlist.coverXl ?? getPlaylistHqUrl(playlist);
 
   const handleSaveMix = () => {
     const saved = saveMixToLibrary(playlist);

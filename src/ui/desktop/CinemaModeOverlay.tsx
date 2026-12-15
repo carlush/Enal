@@ -45,7 +45,7 @@ export const CinemaModeOverlay: React.FC = () => {
 
   if (!isCinemaOpen || !currentTrack) return null;
 
-  const displayArtwork = ultraArtworkUrl ?? getTrackHqUrl(currentTrack);
+  const displayArtwork = ultraArtworkUrl ?? currentTrack.coverXl ?? getTrackHqUrl(currentTrack);
   const isUltra = Boolean(ultraArtworkUrl && ultraArtworkUrl.includes('mzstatic.com'));
   const effectiveDuration = duration > 0 ? duration : currentTrack.durationSec ?? 0;
   const displayedTime = dragValue !== null ? dragValue : currentTime;

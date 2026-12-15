@@ -5,14 +5,18 @@ const ULTRA_CACHE_KEY = 'enal:ultra-artwork:v1';
 const MAX_ULTRA_CACHE = 200;
 
 /**
- * Автоматически повышает разрешение обложки Deezer CDN до 1800x1800 (без потери качества).
+ * Приводит URL обложки Deezer CDN к нужному размеру (по умолчанию лёгкий 500x500-85 вместо тяжёлого 1800x1800).
  */
-export function upgradeDeezerArtworkUrl(url: string | undefined, size = 1800): string | undefined {
+export function upgradeDeezerArtworkUrl(
+  url: string | undefined,
+  size = 500,
+  quality = 85
+): string | undefined {
   if (!url) return undefined;
   if (url.includes('dzcdn.net/images/')) {
     return url.replace(
       /\/\d+x\d+-\d+-\d+-\d+-\d+\.(jpg|png|webp)$/i,
-      `/${size}x${size}-000000-100-0-0.jpg`
+      `/${size}x${size}-000000-${quality}-0-0.jpg`
     );
   }
   return url;
@@ -25,38 +29,38 @@ export function getTrackThumbUrl(track: Pick<Track, 'artwork' | 'coverMedium' | 
 export function getTrackHqUrl(track: Pick<Track, 'artwork' | 'coverXl' | 'coverLarge' | 'coverMedium'>): string | undefined {
   return (
     track.artwork?.hq ??
-    upgradeDeezerArtworkUrl(track.coverXl ?? track.coverLarge, 1800) ??
-    track.coverXl ??
     track.coverLarge ??
-    track.coverMedium
+    upgradeDeezerArtworkUrl(track.coverXl, 500, 85) ??
+    track.coverMedium ??
+    track.coverXl
   );
 }
 
 export function getAlbumHqUrl(album: Pick<Album, 'artwork' | 'coverXl' | 'coverLarge' | 'coverMedium'>): string | undefined {
   return (
     album.artwork?.hq ??
-    upgradeDeezerArtworkUrl(album.coverXl ?? album.coverLarge, 1800) ??
-    album.coverXl ??
     album.coverLarge ??
-    album.coverMedium
+    upgradeDeezerArtworkUrl(album.coverXl, 500, 85) ??
+    album.coverMedium ??
+    album.coverXl
   );
 }
 
 export function getArtistHqUrl(artist: Pick<Artist, 'pictureXl' | 'pictureLarge' | 'pictureMedium'>): string | undefined {
   return (
-    upgradeDeezerArtworkUrl(artist.pictureXl ?? artist.pictureLarge, 1800) ??
-    artist.pictureXl ??
     artist.pictureLarge ??
-    artist.pictureMedium
+    upgradeDeezerArtworkUrl(artist.pictureXl, 500, 85) ??
+    artist.pictureMedium ??
+    artist.pictureXl
   );
 }
 
 export function getPlaylistHqUrl(playlist: Pick<Playlist, 'coverXl' | 'coverLarge' | 'coverMedium'>): string | undefined {
   return (
-    upgradeDeezerArtworkUrl(playlist.coverXl ?? playlist.coverLarge, 1800) ??
-    playlist.coverXl ??
     playlist.coverLarge ??
-    playlist.coverMedium
+    upgradeDeezerArtworkUrl(playlist.coverXl, 500, 85) ??
+    playlist.coverMedium ??
+    playlist.coverXl
   );
 }
 
@@ -89,8 +93,8 @@ export class ArtworkResolver {
   }
 
   /**
-   * Лениво запрашивает 3K–4K обложку через бесплатный Apple iTunes Search API (через IPC)
-   * для текущего играющего трека. При отсутствии совпадения возвращает hq (1800px).
+   * Лениво запрашивает 3K обложку через бесплатный Apple iTunes Search API (через IPC)
+   * для открытого Cinema Mode. При отсутствии совпадения возвращает coverXl (1000px) или hq (500px).
    */
   async resolveUltraArtwork(track: Track): Promise<string | undefined> {
     if (track.artwork?.ultra) return track.artwork.ultra;
@@ -101,6 +105,7 @@ export class ArtworkResolver {
     const existing = this.inFlight.get(track.id);
     if (existing) return existing;
 
+    const fallbackArtwork = track.coverXl ?? getTrackHqUrl(track);
     const promise = this.fetchUltraFromItunes(track)
       .then((url) => {
         if (url) {
@@ -108,9 +113,9 @@ export class ArtworkResolver {
           this.persistCache();
           return url;
         }
-        return getTrackHqUrl(track);
+        return fallbackArtwork;
       })
-      .catch(() => getTrackHqUrl(track))
+      .catch(() => fallbackArtwork)
       .finally(() => {
         if (this.inFlight.get(track.id) === promise) {
           this.inFlight.delete(track.id);

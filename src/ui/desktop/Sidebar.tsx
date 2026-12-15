@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Blocks,
   Compass,
@@ -9,6 +9,7 @@ import {
   Music2,
   Settings
 } from 'lucide-react';
+import { getPlatformBridge } from '@core';
 import { getEnalRuntime } from '@providers/bootstrap';
 import { useLibrary } from '../context/LibraryContext';
 import { useNavigation } from '../context/NavigationContext';
@@ -21,9 +22,25 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({ onOpenDonations }) => {
   const { route, navigate } = useNavigation();
   const { likedTracks, playlists } = useLibrary();
+  const [appVersion, setAppVersion] = useState<string>('');
   const activePluginCount = getEnalRuntime()
     .registry.getAllPlugins()
     .filter((p) => p.enabled).length;
+
+  useEffect(() => {
+    let cancelled = false;
+    getPlatformBridge()
+      .getAppVersion()
+      .then((ver) => {
+        if (!cancelled && ver) {
+          setAppVersion(ver.startsWith('v') ? ver : `v${ver}`);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const navItems = [
     {
@@ -75,9 +92,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenDonations }) => {
               <div className="text-[10px] text-zinc-500 mt-0.5 tracking-wide">CORE & PLAYBACK</div>
             </div>
           </div>
-          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[#10e8a0]/10 text-[#10e8a0] border border-[#10e8a0]/20">
-            v0.1.1
-          </span>
+          {appVersion && (
+            <span
+              data-testid="app-version-badge"
+              className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[#10e8a0]/10 text-[#10e8a0] border border-[#10e8a0]/20"
+            >
+              {appVersion}
+            </span>
+          )}
         </div>
 
         {/* Основная навигация (без лишней вкладки «Поиск») */}

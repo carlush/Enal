@@ -125,7 +125,7 @@ function registerIpcHandlers(): void {
           method: options?.method ?? 'GET',
           headers: {
             Accept: 'application/json',
-            'User-Agent': 'Enal/0.1.3 (Desktop)',
+            'User-Agent': `Enal/${app.getVersion()} (Desktop)`,
             ...(options?.headers ?? {})
           },
           body: options?.body,
@@ -276,6 +276,8 @@ function registerMediaShortcuts(): void {
     }
   }
 }
+
+app.commandLine.appendSwitch('disable-quic');
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
