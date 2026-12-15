@@ -4,23 +4,24 @@
 
 ## Общая статистика
 
-- **Исходных файлов**: 50 | **Строк кода**: 9723 | **Слоёв**: 10 | **IPC-каналов**: 12 | **CSS-токенов (`:root`)**: 5
+- **Исходных файлов**: 51 | **Строк кода**: 10868 | **Слоёв**: 10 | **IPC-каналов**: 12 | **CSS-токенов (`:root`)**: 5
 - **Слои**: `electron/`, `src/core/`, `src/providers/`, `src/config/`, `src/`, `src/ui/`, `src/ui/context/`, `src/ui/shared/`, `src/ui/desktop/`, `src/ui/utils/`
 
 ## Модули по слоям
 
-### `electron/` (6 файл., 1940 строк)
+### `electron/` (7 файл., 2978 строк)
 
 | Файл | Строк | Описание | Экспорты |
 | --- | ---: | --- | --- |
+| `electron/innertube-player.ts` | 905 | Быстрый 2-этапный резолвер студийного аудио через прямой YouTube / YouTube Music InnerTube API. | `TrackMatchRecord`, `YtmSongCandidate`, `ANTI_STUDIO_KEYWORDS`, `InnerTubeStage1Result`, `InnerTubeResolveOutput`, `InnerTubeAudioPlayer`, `rankCandidates`, `scoreStudioCandidate`, `normalizeText`, `stripParentheticals`, `tokenOverlap` |
 | `electron/main.ts` | 274 | — | — |
 | `electron/net-fetch.ts` | 183 | — | `formatNetworkError`, `electronFetch` |
 | `electron/preload.ts` | 61 | — | `EnalNativeApi` |
 | `electron/proxy-manager.ts` | 169 | — | `DEFAULT_APP_SETTINGS`, `loadAppSettings`, `validateAppSettings`, `saveAppSettings`, `applyAppSettings`, `resolveProxyForYtDlp` |
 | `electron/stream-proxy.ts` | 300 | — | `LocalAudioStreamProxy` |
-| `electron/ytdlp-engine.ts` | 953 | — | `StreamRegistrationPayload`, `YtDlpEngine` |
+| `electron/ytdlp-engine.ts` | 1086 | — | `StreamRegistrationPayload`, `YtDlpEngine` |
 
-### `src/core/` (8 файл., 1201 строк)
+### `src/core/` (8 файл., 1234 строк)
 
 | Файл | Строк | Описание | Экспорты |
 | --- | ---: | --- | --- |
@@ -28,12 +29,12 @@
 | `src/core/index.ts` | 7 | — | `* (./types)`, `* (./providers)`, `* (./plugin-registry)`, `* (./stream-resolver)`, `* (./platform)`, `* (./artwork-resolver)`, `* (./recommendations)` |
 | `src/core/platform.ts` | 14 | — | `setPlatformBridge`, `getPlatformBridge` |
 | `src/core/plugin-registry.ts` | 133 | — | `PluginStatus`, `RegisteredPluginKind`, `RegisteredPlugin`, `PluginRegistry` |
-| `src/core/providers.ts` | 80 | — | `PluginCapability`, `PluginTargetPlatform`, `PluginManifest`, `StreamResolveOptions`, `MetadataProvider`, `AudioStreamProvider`, `DspPlugin`, `IntegrationPlugin` |
+| `src/core/providers.ts` | 81 | — | `PluginCapability`, `PluginTargetPlatform`, `PluginManifest`, `StreamResolveOptions`, `MetadataProvider`, `AudioStreamProvider`, `DspPlugin`, `IntegrationPlugin` |
 | `src/core/recommendations.ts` | 348 | — | `HomeFeedData`, `RecommendationEngine` |
-| `src/core/stream-resolver.ts` | 189 | — | `StreamCacheStats`, `StreamResolver` |
-| `src/core/types.ts` | 253 | — | `ArtistRef`, `ArtworkSet`, `Track`, `Album`, `Artist`, `Genre`, `Playlist`, `SearchResults`, `ChartData`, `ResolvedStream`, `RepeatMode`, `PlaybackStatus`, `MediaKeyAction`, `ToastItem`, `HttpRequestOptions`, `HttpResponse`, `ProxyMode`, `BrowserCookieSource`, `AudioQualityMode`, `DspPresetId`, `ProxySettings`, `AppSettings`, `EngineStatus`, `YtDlpResolveRequest`, `YtDlpResolveResponse`, `ServiceCheckResult`, `DiagnosticsReport`, `PlatformBridge` |
+| `src/core/stream-resolver.ts` | 208 | — | `StreamCacheStats`, `StreamResolver` |
+| `src/core/types.ts` | 266 | — | `ArtistRef`, `ArtworkSet`, `Track`, `Album`, `Artist`, `Genre`, `Playlist`, `SearchResults`, `ChartData`, `ResolvedStream`, `RepeatMode`, `PlaybackStatus`, `MediaKeyAction`, `ToastItem`, `HttpRequestOptions`, `HttpResponse`, `ProxyMode`, `BrowserCookieSource`, `AudioQualityMode`, `DspPresetId`, `ProxySettings`, `AppSettings`, `EngineStatus`, `YtDlpResolveRequest`, `YtDlpResolveResponse`, `ServiceCheckResult`, `DiagnosticsReport`, `PlatformBridge` |
 
-### `src/providers/` (6 файл., 739 строк)
+### `src/providers/` (6 файл., 745 строк)
 
 | Файл | Строк | Описание | Экспорты |
 | --- | ---: | --- | --- |
@@ -41,8 +42,8 @@
 | `src/providers/deezer/DeezerMetadataProvider.ts` | 342 | — | `DEEZER_MANIFEST`, `DeezerMetadataProvider` |
 | `src/providers/deezer/types.ts` | 81 | — | `DeezerErrorPayload`, `DeezerArtistRaw`, `DeezerAlbumRaw`, `DeezerTrackRaw`, `DeezerPlaylistRaw`, `DeezerListResponse`, `DeezerChartResponse` |
 | `src/providers/desktop-bridge.ts` | 90 | — | `createDesktopOrWebBridge` |
-| `src/providers/soundcloud/SoundCloudStreamProvider.ts` | 71 | — | `SOUNDCLOUD_MANIFEST`, `SoundCloudStreamProvider` |
-| `src/providers/youtube-music/YouTubeMusicStreamProvider.ts` | 71 | — | `YOUTUBE_MUSIC_MANIFEST`, `YouTubeMusicStreamProvider` |
+| `src/providers/soundcloud/SoundCloudStreamProvider.ts` | 74 | — | `SOUNDCLOUD_MANIFEST`, `SoundCloudStreamProvider` |
+| `src/providers/youtube-music/YouTubeMusicStreamProvider.ts` | 74 | — | `YOUTUBE_MUSIC_MANIFEST`, `YouTubeMusicStreamProvider` |
 
 ### `src/config/` (1 файл., 71 строк)
 
@@ -63,13 +64,13 @@
 | --- | ---: | --- | --- |
 | `src/ui/App.tsx` | 38 | — | `App` |
 
-### `src/ui/context/` (5 файл., 1313 строк)
+### `src/ui/context/` (5 файл., 1381 строк)
 
 | Файл | Строк | Описание | Экспорты |
 | --- | ---: | --- | --- |
 | `src/ui/context/LibraryContext.tsx` | 172 | — | `LibraryProvider`, `useLibrary` |
 | `src/ui/context/NavigationContext.tsx` | 93 | — | `AppRoute`, `NavigationProvider`, `useNavigation` |
-| `src/ui/context/PlayerContext.tsx` | 848 | — | `PlayerProvider`, `usePlayer` |
+| `src/ui/context/PlayerContext.tsx` | 916 | — | `PlayerProvider`, `usePlayer` |
 | `src/ui/context/SettingsContext.tsx` | 149 | — | `SettingsProvider`, `useSettings` |
 | `src/ui/context/ToastContext.tsx` | 51 | — | `ToastProvider`, `useToast` |
 

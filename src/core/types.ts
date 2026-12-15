@@ -121,6 +121,7 @@ export interface ResolvedStream {
   bitrateKbps?: number;
   sampleRateHz?: number;
   cacheMode?: 'stream' | 'disk-cache';
+  engine?: 'innertube' | 'yt-dlp' | 'cache' | 'soundcloud';
   sourceVideoId?: string;
   matchedTitle?: string;
   matchedArtist?: string;
@@ -130,6 +131,11 @@ export interface ResolvedStream {
   resolvedAt: number;
   expiresAt: number;
   fromCache?: boolean;
+  timings?: {
+    searchMs: number;
+    resolveMs: number;
+    totalMs: number;
+  };
 }
 
 export type RepeatMode = 'off' | 'all' | 'one';
@@ -193,6 +199,7 @@ export interface YtDlpResolveRequest {
   durationSec: number;
   source: 'youtube' | 'soundcloud';
   forceRefresh?: boolean;
+  excludeVideoIds?: string[];
 }
 
 export interface YtDlpResolveResponse {
@@ -204,6 +211,7 @@ export interface YtDlpResolveResponse {
   bitrateKbps?: number;
   sampleRateHz?: number;
   cacheMode: 'stream' | 'disk-cache';
+  engine?: 'innertube' | 'yt-dlp' | 'cache' | 'soundcloud';
   sourceId: string;
   matchedTitle: string;
   matchedArtist: string;
@@ -211,6 +219,11 @@ export interface YtDlpResolveResponse {
   matchScore: number;
   matchLabel: string;
   expiresAt: number;
+  timings?: {
+    searchMs: number;
+    resolveMs: number;
+    totalMs: number;
+  };
 }
 
 export interface ServiceCheckResult {

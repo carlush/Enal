@@ -26,8 +26,10 @@ export class StreamResolver {
 
   async resolve(track: Track, options?: StreamResolveOptions): Promise<ResolvedStream> {
     const forceRefresh = options?.forceRefresh ?? false;
+    const hasExclusions = Boolean(options?.excludeVideoIds && options.excludeVideoIds.length > 0);
+    const shouldBypassCache = forceRefresh || hasExclusions;
 
-    if (!forceRefresh) {
+    if (!shouldBypassCache) {
       const cached = this.getValidCached(track.id);
       if (cached) {
         this.hits += 1;
@@ -36,22 +38,39 @@ export class StreamResolver {
     }
 
     const existingPromise = this.inFlight.get(track.id);
-    if (existingPromise && !forceRefresh) {
+    if (existingPromise && !shouldBypassCache) {
       return existingPromise;
     }
 
+    const hintedVideoId = shouldBypassCache ? undefined : this.videoIdHints.get(track.id);
     this.misses += 1;
+
     const promise = this.resolveWithWaterfall(track, {
       ...options,
-      preferredVideoId: options?.preferredVideoId ?? (forceRefresh ? undefined : this.videoIdHints.get(track.id))
+      preferredVideoId: options?.preferredVideoId ?? hintedVideoId
     }).finally(() => {
       if (this.inFlight.get(track.id) === promise) {
         this.inFlight.delete(track.id);
       }
     });
 
-    this.inFlight.set(track.id, promise);
+    if (!hasExclusions) {
+      this.inFlight.set(track.id, promise);
+    }
     return promise;
+  }
+
+  /**
+   * Тихая фоновая предзагрузка следующего трека в кэш без прерывания текущего воспроизведения.
+   */
+  async prefetch(track: Track): Promise<void> {
+    if (!track?.id) return;
+    if (this.getValidCached(track.id)) return;
+    try {
+      await this.resolve(track);
+    } catch {
+      // Ошибки фонового prefetch игнорируем, чтобы не шуметь в UI
+    }
   }
 
   invalidate(trackId: string): void {

@@ -30,6 +30,7 @@ export interface PluginManifest {
 export interface StreamResolveOptions {
   forceRefresh?: boolean;
   preferredVideoId?: string;
+  excludeVideoIds?: string[];
 }
 
 export interface MetadataProvider {

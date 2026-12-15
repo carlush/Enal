@@ -23,6 +23,7 @@ import { useToast } from './ToastContext';
 
 const VOLUME_STORAGE_KEY = 'enal:player:volume:v1';
 const MAX_CONSECUTIVE_FAILURES = 3;
+const NEXT_TRACK_PREFETCH_DELAY_MS = 4500;
 
 interface PlayerContextValue {
   currentTrack: Track | null;
@@ -59,6 +60,7 @@ interface PlayerContextValue {
   setQueueOpen: (open: boolean) => void;
   toggleQueue: () => void;
   setCinemaOpen: (open: boolean) => void;
+  resolveAlternativeVersion: () => Promise<void>;
 }
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
@@ -129,6 +131,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   } | null>(null);
 
   const currentTrackRef = useRef<Track | null>(null);
+  const currentStreamRef = useRef<ResolvedStream | null>(null);
+  const excludedVideoIdsRef = useRef<Map<string, Set<string>>>(new Map());
   const queueRef = useRef<Track[]>([]);
   const queueIndexRef = useRef<number>(-1);
   const shuffleRef = useRef<boolean>(false);
@@ -137,6 +141,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const isCinemaOpenRef = useRef<boolean>(false);
 
   currentTrackRef.current = currentTrack;
+  currentStreamRef.current = currentStream;
   queueRef.current = queue;
   queueIndexRef.current = queueIndex;
   shuffleRef.current = shuffle;
@@ -264,9 +269,17 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [recommendations]);
 
   const loadAndPlay = useCallback(
-    async (track: Track, forceRefresh = false) => {
+    async (
+      track: Track,
+      options: boolean | { forceRefresh?: boolean; excludeVideoIds?: string[] } = false
+    ) => {
       const audio = audioRef.current;
       if (!audio) return;
+
+      const resolvedOpts =
+        typeof options === 'boolean' ? { forceRefresh: options } : options;
+      const forceRefresh = resolvedOpts.forceRefresh ?? false;
+      const excludeVideoIds = resolvedOpts.excludeVideoIds;
 
       finalizeListeningSignal();
 
@@ -293,7 +306,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       trackCompletionRecordedRef.current = false;
 
       try {
-        const resolved = await streamResolver.resolve(track, { forceRefresh });
+        const resolved = await streamResolver.resolve(track, {
+          forceRefresh,
+          excludeVideoIds
+        });
         if (reqId !== requestIdRef.current || abortController.signal.aborted) return;
 
         const bridge = getPlatformBridge();
@@ -604,6 +620,57 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const toggleQueue = useCallback(() => setQueueOpen((prev) => !prev), []);
 
+  const resolveAlternativeVersion = useCallback(async () => {
+    const track = currentTrackRef.current;
+    if (!track) return;
+
+    let excluded = excludedVideoIdsRef.current.get(track.id);
+    if (!excluded) {
+      excluded = new Set<string>();
+      excludedVideoIdsRef.current.set(track.id, excluded);
+    }
+
+    const currentVid = currentStreamRef.current?.sourceVideoId;
+    if (currentVid) {
+      excluded.add(currentVid);
+    }
+
+    streamResolver.invalidate(track.id);
+    await loadAndPlay(track, {
+      forceRefresh: true,
+      excludeVideoIds: Array.from(excluded)
+    });
+  }, [loadAndPlay, streamResolver]);
+
+  // Фоновый prefetch следующего трека из очереди через 4.5 сек после стабильного старта
+  const isActivePlayback = status === 'playing' || status === 'buffering';
+  useEffect(() => {
+    if (!isActivePlayback || !currentTrack) return;
+    if (repeat === 'one' || shuffle) return;
+
+    let nextIdx = -1;
+    if (queueIndex + 1 < queue.length) {
+      nextIdx = queueIndex + 1;
+    } else if (repeat === 'all' && queue.length > 1) {
+      nextIdx = 0;
+    }
+
+    const nextCandidate = nextIdx >= 0 ? queue[nextIdx] : undefined;
+    if (!nextCandidate || nextCandidate.id === currentTrack.id) return;
+
+    const timer = window.setTimeout(() => {
+      const audio = audioRef.current;
+      if (!audio || audio.paused) return;
+      if (statusRef.current !== 'playing' && statusRef.current !== 'buffering') return;
+      if (currentTrackRef.current?.id !== currentTrack.id) return;
+      void streamResolver.prefetch(nextCandidate);
+    }, NEXT_TRACK_PREFETCH_DELAY_MS);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [isActivePlayback, currentTrack, queue, queueIndex, shuffle, repeat, streamResolver]);
+
   // События HTMLAudioElement + circuit breaker + вкус пользователя
   useEffect(() => {
     const audio = audioRef.current;
@@ -833,7 +900,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         cycleRepeat,
         setQueueOpen,
         toggleQueue,
-        setCinemaOpen
+        setCinemaOpen,
+        resolveAlternativeVersion
       }}
     >
       {children}

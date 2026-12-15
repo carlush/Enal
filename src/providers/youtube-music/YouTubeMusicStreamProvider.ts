@@ -42,7 +42,8 @@ export class YouTubeMusicStreamProvider implements AudioStreamProvider {
       album: track.album,
       durationSec: track.durationSec,
       source: 'youtube',
-      forceRefresh: options?.forceRefresh
+      forceRefresh: options?.forceRefresh,
+      excludeVideoIds: options?.excludeVideoIds
     });
 
     return {
@@ -57,6 +58,7 @@ export class YouTubeMusicStreamProvider implements AudioStreamProvider {
       bitrateKbps: res.bitrateKbps,
       sampleRateHz: res.sampleRateHz,
       cacheMode: res.cacheMode,
+      engine: res.engine,
       sourceVideoId: res.sourceId,
       matchedTitle: res.matchedTitle,
       matchedArtist: res.matchedArtist,
@@ -65,7 +67,8 @@ export class YouTubeMusicStreamProvider implements AudioStreamProvider {
       matchLabel: res.matchLabel,
       resolvedAt: Date.now(),
       expiresAt: res.expiresAt,
-      fromCache: res.cacheMode === 'disk-cache'
+      fromCache: res.cacheMode === 'disk-cache',
+      timings: res.timings
     };
   }
 }

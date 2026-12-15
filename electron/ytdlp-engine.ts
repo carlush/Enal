@@ -13,6 +13,14 @@ import type {
   YtDlpResolveResponse
 } from '../src/core/types';
 import { electronFetch, formatNetworkError } from './net-fetch';
+import {
+  InnerTubeAudioPlayer,
+  normalizeText,
+  rankCandidates as rankStudioCandidates,
+  stripParentheticals,
+  tokenOverlap,
+  type YtmSongCandidate
+} from './innertube-player';
 import { loadAppSettings, resolveProxyForYtDlp } from './proxy-manager';
 
 const execFileAsync = promisify(execFile);
@@ -70,6 +78,7 @@ export class YtDlpEngine {
   private readonly listeners = new Set<StatusListener>();
   private readonly inFlightDownloads = new Map<string, Promise<string>>();
   private readonly recentLogs: string[] = [];
+  private readonly innertube = new InnerTubeAudioPlayer();
   private streamProxyRegistrar:
     | ((payload: StreamRegistrationPayload) => string)
     | null = null;
@@ -474,149 +483,292 @@ export class YtDlpEngine {
     return this.getStatusSync();
   }
 
+  private logEngineTiming(
+    req: YtDlpResolveRequest,
+    engine: 'innertube' | 'yt-dlp' | 'cache' | 'soundcloud',
+    searchMs: number,
+    resolveMs: number,
+    totalMs: number,
+    matchedDurationSec?: number
+  ): void {
+    const durDiff =
+      req.durationSec > 0 && matchedDurationSec && matchedDurationSec > 0
+        ? Math.abs(Math.round(req.durationSec - matchedDurationSec))
+        : 0;
+    const line = `[AudioEngine] ${req.artist} — ${req.title} | engine=${engine} | search=${searchMs}ms | resolve=${resolveMs}ms | total=${totalMs}ms | durDiff=${durDiff}s`;
+    console.log(line);
+    this.pushLog(line);
+  }
+
+  private tryServeDiskCache(
+    req: YtDlpResolveRequest,
+    formatSelector: string,
+    startedAtMs: number
+  ): YtDlpResolveResponse | null {
+    if (!this.streamProxyRegistrar) return null;
+
+    const cachedMatch =
+      req.source === 'youtube' ? this.innertube.getCachedMatch(req.trackId) : undefined;
+    const candidateKeys =
+      cachedMatch && !(req.excludeVideoIds ?? []).includes(cachedMatch.videoId)
+        ? [`${req.source}:${req.trackId}:${cachedMatch.videoId}`, `${req.source}:${req.trackId}`]
+        : [`${req.source}:${req.trackId}`];
+
+    for (const trackKey of candidateKeys) {
+      const cachedFile = this.findExistingCachedTrackFile(trackKey);
+      if (!cachedFile) continue;
+
+      const ext = path.extname(cachedFile).slice(1) || 'webm';
+      const mime = extToMime(ext);
+      const proxyUrl = this.streamProxyRegistrar({
+        trackKey,
+        sourceUrl: '',
+        webpageUrl: '',
+        httpHeaders: {},
+        mimeType: mime,
+        ext,
+        formatSelector,
+        isHls: false,
+        cachedFilePath: cachedFile
+      });
+      const elapsedMs = Date.now() - startedAtMs;
+      const matchedDurationSec = cachedMatch?.durationSec || req.durationSec;
+      this.logEngineTiming(req, 'cache', 0, elapsedMs, elapsedMs, matchedDurationSec);
+
+      return {
+        streamUrl: proxyUrl,
+        mimeType: mime,
+        isHls: false,
+        codec: ext === 'm4a' ? 'mp4a.40.2' : 'opus',
+        codecLabel: ext === 'm4a' ? 'AAC' : ext === 'mp3' ? 'MP3' : 'OPUS',
+        bitrateKbps: ext === 'm4a' ? 128 : 160,
+        sampleRateHz: ext === 'm4a' ? 44100 : 48000,
+        cacheMode: 'disk-cache',
+        engine: 'cache',
+        sourceId: cachedMatch?.videoId ?? req.trackId,
+        matchedTitle: cachedMatch?.title ?? req.title,
+        matchedArtist: cachedMatch?.channel ?? req.artist,
+        matchedDurationSec,
+        matchScore: 100,
+        matchLabel: req.source === 'youtube' ? 'YouTube Music' : 'SoundCloud',
+        expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+        timings: {
+          searchMs: 0,
+          resolveMs: elapsedMs,
+          totalMs: elapsedMs
+        }
+      };
+    }
+
+    return null;
+  }
+
   async resolveStream(req: YtDlpResolveRequest): Promise<YtDlpResolveResponse> {
+    const startedAtMs = Date.now();
     const settings = loadAppSettings();
     const formatSelector = this.getFormatSelector(settings.audioQuality);
+    const hasExclusions = Boolean(req.excludeVideoIds && req.excludeVideoIds.length > 0);
 
-    // 1. Проверяем дисковый кэш (мгновенный возврат, если не запрошено принудительное обновление)
-    const trackKey = `${req.source}:${req.trackId}`;
-    if (!req.forceRefresh) {
-      const cachedFile = this.findExistingCachedTrackFile(trackKey);
-      if (cachedFile && this.streamProxyRegistrar) {
-        const ext = path.extname(cachedFile).slice(1) || 'webm';
-        const mime = extToMime(ext);
-        const proxyUrl = this.streamProxyRegistrar({
-          trackKey,
-          sourceUrl: '',
-          webpageUrl: '',
-          httpHeaders: {},
-          mimeType: mime,
-          ext,
-          formatSelector,
-          isHls: false,
-          cachedFilePath: cachedFile
-        });
-        return {
-          streamUrl: proxyUrl,
-          mimeType: mime,
-          isHls: false,
-          codec: ext === 'm4a' ? 'mp4a.40.2' : 'opus',
-          codecLabel: ext === 'm4a' ? 'AAC' : ext === 'mp3' ? 'MP3' : 'OPUS',
-          bitrateKbps: ext === 'm4a' ? 128 : 160,
-          sampleRateHz: ext === 'm4a' ? 44100 : 48000,
-          cacheMode: 'disk-cache',
-          sourceId: req.trackId,
-          matchedTitle: req.title,
-          matchedArtist: req.artist,
-          matchedDurationSec: req.durationSec,
-          matchScore: 100,
-          matchLabel: req.source === 'youtube' ? 'YouTube Music' : 'SoundCloud',
-          expiresAt: Date.now() + 24 * 60 * 60 * 1000
-        };
-      }
+    // 0. Проверяем дисковый кэш (мгновенный возврат, если не запрошено принудительное обновление или смена версии)
+    if (!req.forceRefresh && !hasExclusions) {
+      const diskHit = this.tryServeDiskCache(req, formatSelector, startedAtMs);
+      if (diskHit) return diskHit;
     }
 
     if (req.source === 'youtube') {
-      return this.resolveFromYouTube(req, settings, formatSelector);
+      return this.resolveYouTubePipeline(req, settings, formatSelector, startedAtMs);
     }
     return this.resolveFromSoundCloud(req, settings, formatSelector);
   }
 
-  private async resolveFromYouTube(
+  private async resolveYouTubePipeline(
     req: YtDlpResolveRequest,
     settings: AppSettings,
-    formatSelector: string
+    formatSelector: string,
+    startedAtMs = Date.now()
   ): Promise<YtDlpResolveResponse> {
+    // 1. Основной быстрый путь: прямой 2-этапный InnerTube (/search WEB_REMIX Songs + /player + Range check)
+    try {
+      const out = await this.innertube.resolveFastAudio({
+        req,
+        quality: settings.audioQuality,
+        formatSelector,
+        registerStream: (payload) =>
+          this.streamProxyRegistrar ? this.streamProxyRegistrar(payload) : payload.sourceUrl,
+        onLog: (line) => this.pushLog(line)
+      });
+
+      this.logEngineTiming(
+        req,
+        'innertube',
+        out.searchMs,
+        out.resolveMs,
+        out.totalMs,
+        out.response.matchedDurationSec
+      );
+      return out.response;
+    } catch (innerErr) {
+      const reason = formatNetworkError(innerErr);
+      this.pushLog(`InnerTube фолбэк → yt-dlp (${req.artist} — ${req.title}): ${reason}`);
+    }
+
+    // 2. Резервный фолбэк на yt-dlp.exe для ОДНОГО студийного videoId (без медленного ytsearch5 full-dump)
+    try {
+      return await this.resolveSingleIdWithYtDlp(req, settings, formatSelector, startedAtMs);
+    } catch (ytdlpErr) {
+      // 3. Последний локальный резерв — дисковый кэш (если файл уже скачан), затем внешний фолбэк SoundCloud в StreamResolver
+      if (!(req.excludeVideoIds && req.excludeVideoIds.length > 0)) {
+        const diskFallback = this.tryServeDiskCache(req, formatSelector, startedAtMs);
+        if (diskFallback) return diskFallback;
+      }
+      throw ytdlpErr;
+    }
+  }
+
+  private async findFallbackCandidateWithYtDlp(
+    req: YtDlpResolveRequest,
+    settings: AppSettings,
+    excludeSet: Set<string>
+  ): Promise<{ candidate: YtmSongCandidate; score: number }> {
     const cleanArtist = stripParentheticals(req.artist);
     const cleanTitle = stripParentheticals(req.title);
-    const query = `ytsearch5:${cleanArtist} - ${cleanTitle} official audio`;
+    const query = `ytsearch5:${cleanArtist} - ${cleanTitle} Topic`;
     const commonArgs = await this.buildCommonArgs(settings, 'https://www.youtube.com');
-
-    this.pushLog(`YouTube поиск: "${cleanArtist} - ${cleanTitle}"`);
 
     const searchJson = await this.runYtDlpJson<YtDlpPlaylistJson>(
       [...commonArgs, '--flat-playlist', '--dump-single-json', query],
-      25000
+      20000
     );
 
-    const entries = (searchJson.entries ?? []).filter((e) => Boolean(e.id));
-    if (entries.length === 0) {
-      throw new Error(`В YouTube не найдено совпадений для «${req.artist} — ${req.title}»`);
-    }
-
-    const ranked = entries
-      .map((entry) => ({ entry, score: scoreCandidate(entry, req, 'youtube') }))
-      .sort((a, b) => b.score - a.score);
-
-    let lastError = 'Не удалось извлечь чистый аудиопоток YouTube';
-
-    for (const { entry, score } of ranked.slice(0, 2)) {
-      const watchUrl = `https://www.youtube.com/watch?v=${entry.id}`;
-      try {
-        const info = await this.runYtDlpJson<YtDlpFormatEntry>(
-          [...commonArgs, '--no-playlist', '--dump-single-json', '-f', formatSelector, watchUrl],
-          30000
-        );
-
-        if (!info.url) {
-          lastError = 'yt-dlp вернул пустой URL аудио';
-          continue;
-        }
-        if (info.vcodec && info.vcodec !== 'none') {
-          lastError = `Пропущен видеопоток (${info.vcodec})`;
-          continue;
-        }
-
-        const ext = info.ext || 'webm';
-        const mimeType = extToMime(ext, info.acodec);
-        const codecLabel = normalizeCodecLabel(info.acodec, ext);
-        const bitrateKbps = info.abr ? Math.round(info.abr) : info.tbr ? Math.round(info.tbr) : 128;
-        const sampleRateHz = info.asr ?? (codecLabel === 'OPUS' ? 48000 : 44100);
-        const isHls = Boolean(info.protocol?.includes('m3u8'));
-
-        const trackKey = `youtube:${req.trackId}`;
-        const streamUrl =
-          !isHls && this.streamProxyRegistrar
-            ? this.streamProxyRegistrar({
-                trackKey,
-                sourceUrl: info.url,
-                webpageUrl: info.webpage_url ?? watchUrl,
-                httpHeaders: info.http_headers ?? {},
-                mimeType,
-                ext,
-                formatSelector,
-                isHls: false
-              })
-            : info.url;
-
-        this.pushLog(
-          `YouTube OK: ${entry.id} (${codecLabel} ${bitrateKbps} kbps, ${Math.round(sampleRateHz / 1000)} kHz)`
-        );
-
+    const candidates: YtmSongCandidate[] = (searchJson.entries ?? [])
+      .filter((e) => Boolean(e.id))
+      .map((e) => {
+        const channel = e.channel ?? e.uploader ?? '';
         return {
-          streamUrl,
-          mimeType,
-          isHls,
-          codec: info.acodec ?? ext,
-          codecLabel,
-          bitrateKbps,
-          sampleRateHz,
-          cacheMode: 'stream',
-          sourceId: entry.id,
-          matchedTitle: info.title ?? entry.title ?? req.title,
-          matchedArtist: info.channel ?? info.uploader ?? entry.channel ?? req.artist,
-          matchedDurationSec: Math.round(info.duration ?? entry.duration ?? req.durationSec),
-          matchScore: score,
-          matchLabel: 'YouTube Music',
-          expiresAt: parseExpireTimestampMs(info.url)
+          id: e.id,
+          title: e.title ?? '',
+          artist: channel,
+          channel,
+          durationSec: Math.round(e.duration ?? 0),
+          isTopic: channel.toLowerCase().includes('topic'),
+          isYtmSong: false
         };
-      } catch (err) {
-        lastError = err instanceof Error ? err.message : String(err);
-        this.pushLog(`YouTube err (${entry.id}): ${lastError}`);
-      }
+      });
+
+    const ranked = rankStudioCandidates(candidates, req, excludeSet);
+    if (ranked.length === 0 || ranked[0].score <= -500) {
+      throw new Error(`В YouTube не найдена студийная версия для «${req.artist} — ${req.title}»`);
     }
 
-    throw new Error(lastError);
+    const chosen = ranked[0];
+    if (req.trackId && req.trackId !== 'diag') {
+      this.innertube.saveMatch(req.trackId, chosen.candidate, chosen.score);
+    }
+    return chosen;
+  }
+
+  private async resolveSingleIdWithYtDlp(
+    req: YtDlpResolveRequest,
+    settings: AppSettings,
+    formatSelector: string,
+    startedAtMs: number
+  ): Promise<YtDlpResolveResponse> {
+    const excludeSet = new Set(req.excludeVideoIds ?? []);
+    let candidate: YtmSongCandidate;
+    let score: number;
+    let searchMs = 0;
+
+    // Сначала берём 1 лучший videoId из InnerTube /search или track-matches.json
+    const searchStart = Date.now();
+    try {
+      const stage1 = await this.innertube.resolveStudioCandidate(req, excludeSet);
+      candidate = stage1.candidate;
+      score = stage1.score;
+      searchMs = stage1.searchMs;
+    } catch {
+      // Если InnerTube /search не ответил — быстрый --flat-playlist поиск с выбором 1 ID в JS
+      const fallback = await this.findFallbackCandidateWithYtDlp(req, settings, excludeSet);
+      candidate = fallback.candidate;
+      score = fallback.score;
+      searchMs = Date.now() - searchStart;
+    }
+
+    const resolveStart = Date.now();
+    const commonArgs = await this.buildCommonArgs(settings, 'https://music.youtube.com');
+    const watchUrl = `https://music.youtube.com/watch?v=${candidate.id}`;
+
+    const info = await this.runYtDlpJson<YtDlpFormatEntry>(
+      [
+        ...commonArgs,
+        '--no-playlist',
+        '--skip-download',
+        '--no-warnings',
+        '--dump-single-json',
+        '-f',
+        formatSelector,
+        watchUrl
+      ],
+      30000
+    );
+
+    if (!info.url) {
+      throw new Error('yt-dlp вернул пустой URL аудио');
+    }
+    if (info.vcodec && info.vcodec !== 'none') {
+      throw new Error(`Пропущен видеопоток (${info.vcodec})`);
+    }
+
+    const ext = info.ext || 'webm';
+    const mimeType = extToMime(ext, info.acodec);
+    const codecLabel = normalizeCodecLabel(info.acodec, ext);
+    const bitrateKbps = info.abr ? Math.round(info.abr) : info.tbr ? Math.round(info.tbr) : 128;
+    const sampleRateHz = info.asr ?? (codecLabel === 'OPUS' ? 48000 : 44100);
+    const isHls = Boolean(info.protocol?.includes('m3u8'));
+
+    const trackKey = `youtube:${req.trackId}:${candidate.id}`;
+    const streamUrl =
+      !isHls && this.streamProxyRegistrar
+        ? this.streamProxyRegistrar({
+            trackKey,
+            sourceUrl: info.url,
+            webpageUrl: info.webpage_url ?? watchUrl,
+            httpHeaders: info.http_headers ?? {},
+            mimeType,
+            ext,
+            formatSelector,
+            isHls: false
+          })
+        : info.url;
+
+    const resolveMs = Date.now() - resolveStart;
+    const totalMs = Date.now() - startedAtMs;
+    const matchedDurationSec = Math.round(info.duration ?? candidate.durationSec ?? req.durationSec);
+
+    this.logEngineTiming(req, 'yt-dlp', searchMs, resolveMs, totalMs, matchedDurationSec);
+
+    return {
+      streamUrl,
+      mimeType,
+      isHls,
+      codec: info.acodec ?? ext,
+      codecLabel,
+      bitrateKbps,
+      sampleRateHz,
+      cacheMode: 'stream',
+      engine: 'yt-dlp',
+      sourceId: candidate.id,
+      matchedTitle: candidate.title || info.title || req.title,
+      matchedArtist: candidate.artist || info.channel || info.uploader || req.artist,
+      matchedDurationSec,
+      matchScore: score,
+      matchLabel: 'YouTube Music',
+      expiresAt: parseExpireTimestampMs(info.url),
+      timings: {
+        searchMs,
+        resolveMs,
+        totalMs
+      }
+    };
   }
 
   private async resolveFromSoundCloud(
@@ -624,6 +776,7 @@ export class YtDlpEngine {
     settings: AppSettings,
     formatSelector: string
   ): Promise<YtDlpResolveResponse> {
+    const startedAtMs = Date.now();
     const cleanArtist = stripParentheticals(req.artist);
     const cleanTitle = stripParentheticals(req.title);
     const query = `scsearch3:${cleanArtist} - ${cleanTitle}`;
@@ -681,7 +834,9 @@ export class YtDlpEngine {
           })
         : entry.url!;
 
-    this.pushLog(`SoundCloud OK: ${entry.id} (${codecLabel} ${bitrateKbps} kbps)`);
+    const totalMs = Date.now() - startedAtMs;
+    const matchedDurationSec = Math.round(entry.duration ?? req.durationSec);
+    this.logEngineTiming(req, 'soundcloud', totalMs, 0, totalMs, matchedDurationSec);
 
     return {
       streamUrl,
@@ -692,13 +847,19 @@ export class YtDlpEngine {
       bitrateKbps,
       sampleRateHz,
       cacheMode: 'stream',
+      engine: 'soundcloud',
       sourceId: String(entry.id),
       matchedTitle: entry.title ?? req.title,
       matchedArtist: entry.uploader ?? entry.channel ?? req.artist,
-      matchedDurationSec: Math.round(entry.duration ?? req.durationSec),
+      matchedDurationSec,
       matchScore: chosen.score,
       matchLabel: isHls ? 'SoundCloud · HLS' : 'SoundCloud',
-      expiresAt: Date.now() + 2 * 60 * 60 * 1000
+      expiresAt: Date.now() + 2 * 60 * 60 * 1000,
+      timings: {
+        searchMs: totalMs,
+        resolveMs: 0,
+        totalMs
+      }
     };
   }
 
@@ -727,22 +888,24 @@ export class YtDlpEngine {
     const checkYouTube = async (): Promise<ServiceCheckResult> => {
       const t0 = Date.now();
       try {
-        const res = await this.resolveFromYouTube(
+        const res = await this.resolveYouTubePipeline(
           {
             trackId: 'diag',
             title: 'Get Lucky',
             artist: 'Daft Punk',
+            album: 'Random Access Memories',
             durationSec: 248,
             source: 'youtube',
             forceRefresh: true
           },
           settings,
-          this.getFormatSelector(settings.audioQuality)
+          this.getFormatSelector(settings.audioQuality),
+          t0
         );
         return {
           ok: true,
           latencyMs: Date.now() - t0,
-          statusText: 'YouTube Music доступен',
+          statusText: `YouTube Music доступен (${res.engine ?? 'innertube'})`,
           detail: `${res.codecLabel} · ${res.bitrateKbps ?? '?'} kbps`
         };
       } catch (err) {
@@ -803,36 +966,6 @@ export class YtDlpEngine {
       logs: [...this.recentLogs]
     };
   }
-}
-
-function normalizeText(value: string): string {
-  return value
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\b(feat\.?|ft\.?|featuring)\b/g, ' ')
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function stripParentheticals(value: string): string {
-  return value
-    .replace(/\([^)]*\)/g, ' ')
-    .replace(/\[[^\]]*\]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function tokenOverlap(a: string, b: string): number {
-  const tokensA = new Set(normalizeText(a).split(' ').filter(Boolean));
-  const tokensB = new Set(normalizeText(b).split(' ').filter(Boolean));
-  if (tokensA.size === 0 || tokensB.size === 0) return 0;
-  let matches = 0;
-  for (const t of tokensA) {
-    if (tokensB.has(t)) matches += 1;
-  }
-  return matches / Math.max(tokensA.size, tokensB.size);
 }
 
 const UNWANTED_KEYWORDS = [
