@@ -34,7 +34,7 @@ const DesktopRouter: React.FC = () => {
     case 'settings':
       return <SettingsView />;
     case 'album':
-      return <AlbumView albumId={route.albumId} />;
+      return <AlbumView albumId={route.albumId} initialEditions={route.editions} />;
     case 'artist':
       return <ArtistView artistId={route.artistId} />;
     case 'playlist':

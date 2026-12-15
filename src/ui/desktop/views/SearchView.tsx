@@ -1,20 +1,31 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Disc3, Loader2, Play, Search, Sparkles } from 'lucide-react';
-import { getAlbumHqUrl, getArtistHqUrl, getTrackHqUrl, type SearchResults } from '@core';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Disc3, ListMusic, Loader2, Play, Search, Sparkles } from 'lucide-react';
+import {
+  computeTopResult,
+  getAlbumHqUrl,
+  getArtistHqUrl,
+  getPlaylistHqUrl,
+  getTrackHqUrl,
+  parseYearFromDate,
+  rankArtistsByPopularity,
+  type SearchResults,
+  type TopResult
+} from '@core';
 import { getEnalRuntime } from '@providers/bootstrap';
 import { useNavigation } from '../../context/NavigationContext';
 import { usePlayer } from '../../context/PlayerContext';
 import { TrackRow } from '../../shared/TrackRow';
+import { formatFans } from '../../utils/format';
 
-type SearchTab = 'all' | 'tracks' | 'artists' | 'albums';
+type SearchTab = 'all' | 'tracks' | 'artists' | 'albums' | 'playlists';
 
 const QUICK_SUGGESTIONS = [
   'Daft Punk',
-  'The Weeknd',
+  'Michael Jackson',
+  'Gorillaz',
   'Кино',
+  'The Weeknd',
   'Linkin Park',
-  'Dua Lipa',
-  'M83',
   'Lofi Beats'
 ];
 
@@ -71,6 +82,19 @@ export const SearchView: React.FC = () => {
 
   const trimmed = searchQuery.trim();
 
+  const rankedArtists = useMemo(() => {
+    if (!results) return [];
+    return rankArtistsByPopularity(trimmed, results.artists);
+  }, [results, trimmed]);
+
+  const topResult: TopResult | null = useMemo(() => {
+    if (!results || !trimmed) return null;
+    return computeTopResult(trimmed, {
+      ...results,
+      artists: rankedArtists
+    });
+  }, [results, rankedArtists, trimmed]);
+
   if (!trimmed) {
     return (
       <div className="p-6 max-w-4xl">
@@ -109,23 +133,63 @@ export const SearchView: React.FC = () => {
     );
   }
 
+  const playlists = results?.playlists ?? [];
   const tabs: Array<{ id: SearchTab; label: string }> = [
     { id: 'all', label: 'Все' },
     { id: 'tracks', label: `Треки (${results?.tracks.length ?? 0})` },
-    { id: 'artists', label: `Исполнители (${results?.artists.length ?? 0})` },
-    { id: 'albums', label: `Альбомы (${results?.albums.length ?? 0})` }
+    { id: 'artists', label: `Исполнители (${rankedArtists.length})` },
+    { id: 'albums', label: `Альбомы (${results?.albums.length ?? 0})` },
+    ...(playlists.length > 0
+      ? [{ id: 'playlists' as SearchTab, label: `Плейлисты (${playlists.length})` }]
+      : [])
   ];
 
-  const topTrack = results?.tracks[0];
   const hasAnyResults =
     (results?.tracks.length ?? 0) > 0 ||
-    (results?.artists.length ?? 0) > 0 ||
-    (results?.albums.length ?? 0) > 0;
+    rankedArtists.length > 0 ||
+    (results?.albums.length ?? 0) > 0 ||
+    playlists.length > 0;
+
+  const handleOpenTopResult = () => {
+    if (!topResult) return;
+    if (topResult.kind === 'track') {
+      playTrack(topResult.item, results?.tracks);
+    } else if (topResult.kind === 'artist') {
+      navigate({ view: 'artist', artistId: topResult.item.id });
+    } else {
+      navigate({ view: 'album', albumId: topResult.item.id });
+    }
+  };
+
+  const handlePlayTopResult = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!topResult) return;
+    if (topResult.kind === 'track') {
+      playTrack(topResult.item, results?.tracks);
+      return;
+    }
+    const provider = registry.getPrimaryMetadataProvider();
+    if (!provider) return;
+    try {
+      if (topResult.kind === 'artist') {
+        const tracks = await provider.getArtistTopTracks(topResult.item.id, 20);
+        if (tracks[0]) playTrack(tracks[0], tracks);
+        else navigate({ view: 'artist', artistId: topResult.item.id });
+      } else {
+        const fullAlbum = await provider.getAlbum(topResult.item.id);
+        const tracks = fullAlbum.tracks ?? [];
+        if (tracks[0]) playTrack(tracks[0], tracks);
+        else navigate({ view: 'album', albumId: topResult.item.id });
+      }
+    } catch {
+      handleOpenTopResult();
+    }
+  };
 
   return (
     <div className="p-6 pb-10 space-y-6">
       <div className="flex items-center justify-between gap-4 flex-wrap">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {tabs.map((t) => (
             <button
               key={t.id}
@@ -168,36 +232,60 @@ export const SearchView: React.FC = () => {
 
       {results && hasAnyResults && (
         <div className="space-y-8">
-          {(tab === 'all' || tab === 'tracks') && results.tracks.length > 0 && (
-            <div className={tab === 'all' && topTrack ? 'grid lg:grid-cols-[320px_1fr] gap-6' : ''}>
-              {tab === 'all' && topTrack && (
+          {(tab === 'all' || tab === 'tracks') && (results.tracks.length > 0 || topResult) && (
+            <div className={tab === 'all' && topResult ? 'grid lg:grid-cols-[320px_1fr] gap-6' : ''}>
+              {tab === 'all' && topResult && (
                 <div>
                   <h2 className="text-lg font-bold text-white mb-3">Лучший результат</h2>
                   <div
-                    onClick={() => playTrack(topTrack, results.tracks)}
+                    data-testid="top-result-card"
+                    data-top-result-kind={topResult.kind}
+                    onClick={handleOpenTopResult}
                     className="group relative p-5 rounded-2xl bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.07] transition-all cursor-pointer"
                   >
                     <img
-                      src={getTrackHqUrl(topTrack)}
-                      alt={topTrack.title}
-                      className="w-24 h-24 rounded-xl object-cover shadow-lg"
+                      src={
+                        topResult.kind === 'artist'
+                          ? getArtistHqUrl(topResult.item)
+                          : topResult.kind === 'album'
+                            ? getAlbumHqUrl(topResult.item)
+                            : getTrackHqUrl(topResult.item)
+                      }
+                      alt={
+                        topResult.kind === 'artist' ? topResult.item.name : topResult.item.title
+                      }
+                      className={`w-24 h-24 object-cover shadow-lg ${
+                        topResult.kind === 'artist' ? 'rounded-full' : 'rounded-xl'
+                      }`}
                     />
-                    <div className="mt-4">
+                    <div className="mt-4 pr-12">
                       <div className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#10e8a0] uppercase tracking-wider">
                         <Sparkles className="w-3 h-3" />
-                        Трек
+                        {topResult.kind === 'artist'
+                          ? 'ИСПОЛНИТЕЛЬ'
+                          : topResult.kind === 'album'
+                            ? 'Альбом'
+                            : 'Трек'}
                       </div>
                       <div className="text-xl font-bold text-white truncate mt-1">
-                        {topTrack.title}
+                        {topResult.kind === 'artist' ? topResult.item.name : topResult.item.title}
                       </div>
-                      <div className="text-sm text-zinc-400 truncate mt-0.5">{topTrack.artist}</div>
+                      <div className="text-sm text-zinc-400 truncate mt-0.5">
+                        {topResult.kind === 'artist'
+                          ? formatFans(topResult.item.fans) || 'Артист'
+                          : topResult.kind === 'album'
+                            ? `${topResult.item.artist}${
+                                parseYearFromDate(topResult.item.releaseDate)
+                                  ? ` · ${parseYearFromDate(topResult.item.releaseDate)}`
+                                  : ''
+                              }`
+                            : topResult.item.artist}
+                      </div>
                     </div>
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        playTrack(topTrack, results.tracks);
-                      }}
+                      onClick={(e) => void handlePlayTopResult(e)}
+                      aria-label="Воспроизвести лучший результат"
                       className="absolute right-5 bottom-5 w-12 h-12 rounded-full bg-[#10e8a0] text-zinc-950 flex items-center justify-center shadow-xl opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all hover:scale-105 cursor-pointer"
                     >
                       <Play className="w-5 h-5 fill-current ml-0.5" />
@@ -206,29 +294,31 @@ export const SearchView: React.FC = () => {
                 </div>
               )}
 
-              <div>
-                <h2 className="text-lg font-bold text-white mb-3">Треки</h2>
-                <div className="space-y-1">
-                  {(tab === 'all' ? results.tracks.slice(0, 6) : results.tracks).map(
-                    (track, idx) => (
-                      <TrackRow
-                        key={track.id}
-                        track={track}
-                        index={idx}
-                        contextList={results.tracks}
-                      />
-                    )
-                  )}
+              {results.tracks.length > 0 && (
+                <div>
+                  <h2 className="text-lg font-bold text-white mb-3">Треки</h2>
+                  <div className="space-y-1">
+                    {(tab === 'all' ? results.tracks.slice(0, 6) : results.tracks).map(
+                      (track, idx) => (
+                        <TrackRow
+                          key={track.id}
+                          track={track}
+                          index={idx}
+                          contextList={results.tracks}
+                        />
+                      )
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
 
-          {(tab === 'all' || tab === 'artists') && results.artists.length > 0 && (
+          {(tab === 'all' || tab === 'artists') && rankedArtists.length > 0 && (
             <section>
               <h2 className="text-lg font-bold text-white mb-3">Исполнители</h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-                {results.artists.map((artist) => (
+                {rankedArtists.map((artist) => (
                   <div
                     key={artist.id}
                     onClick={() => navigate({ view: 'artist', artistId: artist.id })}
@@ -243,7 +333,9 @@ export const SearchView: React.FC = () => {
                       />
                     </div>
                     <div className="text-sm font-semibold text-white truncate">{artist.name}</div>
-                    <div className="text-[11px] text-zinc-500 mt-0.5">Исполнитель</div>
+                    <div className="text-[11px] text-zinc-500 mt-0.5 truncate">
+                      {formatFans(artist.fans) || 'Исполнитель'}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -272,6 +364,41 @@ export const SearchView: React.FC = () => {
                     <div className="text-xs text-zinc-400 truncate mt-0.5">{album.artist}</div>
                   </div>
                 ))}
+              </div>
+            </section>
+          )}
+
+          {(tab === 'all' || tab === 'playlists') && playlists.length > 0 && (
+            <section>
+              <h2 className="text-lg font-bold text-white mb-3">Плейлисты</h2>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+                {playlists.map((pl) => {
+                  const cover = getPlaylistHqUrl(pl);
+                  return (
+                    <div
+                      key={pl.id}
+                      onClick={() => navigate({ view: 'playlist', playlistId: pl.id })}
+                      className="group p-3 rounded-2xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.04] transition-all cursor-pointer"
+                    >
+                      <div className="aspect-square rounded-xl overflow-hidden bg-zinc-800 mb-3 shadow-lg flex items-center justify-center">
+                        {cover ? (
+                          <img
+                            src={cover}
+                            alt={pl.title}
+                            loading="lazy"
+                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform"
+                          />
+                        ) : (
+                          <ListMusic className="w-8 h-8 text-zinc-600" />
+                        )}
+                      </div>
+                      <div className="text-sm font-semibold text-white truncate">{pl.title}</div>
+                      <div className="text-xs text-zinc-400 truncate mt-0.5">
+                        {pl.creator || `${pl.trackCount ?? 0} треков`}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </section>
           )}

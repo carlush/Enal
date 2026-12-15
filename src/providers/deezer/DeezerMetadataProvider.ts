@@ -1,5 +1,6 @@
 import {
   getPlatformBridge,
+  rankArtistsByPopularity,
   upgradeDeezerArtworkUrl,
   type Album,
   type Artist,
@@ -102,7 +103,8 @@ export class DeezerMetadataProvider implements MetadataProvider {
     const data = await this.requestJson<DeezerListResponse<DeezerArtistRaw>>(
       `/search/artist?q=${encodeURIComponent(clean)}&limit=${limit}`
     );
-    return (data.data ?? []).map((item) => this.mapArtist(item));
+    const mapped = (data.data ?? []).map((item) => this.mapArtist(item));
+    return rankArtistsByPopularity(clean, mapped);
   }
 
   async searchAlbums(query: string, limit = 15): Promise<Album[]> {
@@ -114,17 +116,27 @@ export class DeezerMetadataProvider implements MetadataProvider {
     return (data.data ?? []).map((item) => this.mapAlbum(item));
   }
 
+  async searchPlaylists(query: string, limit = 10): Promise<Playlist[]> {
+    const clean = query.trim();
+    if (!clean) return [];
+    const data = await this.requestJson<DeezerListResponse<DeezerPlaylistRaw>>(
+      `/search/playlist?q=${encodeURIComponent(clean)}&limit=${limit}`
+    );
+    return (data.data ?? []).map((item) => this.mapPlaylist(item));
+  }
+
   async searchAll(query: string, limit = 18): Promise<SearchResults> {
     const clean = query.trim();
-    if (!clean) return { tracks: [], artists: [], albums: [] };
+    if (!clean) return { tracks: [], artists: [], albums: [], playlists: [] };
 
-    const [tracks, artists, albums] = await Promise.all([
+    const [tracks, artists, albums, playlists] = await Promise.all([
       this.searchTracks(clean, limit),
-      this.searchArtists(clean, Math.min(limit, 10)),
-      this.searchAlbums(clean, Math.min(limit, 12))
+      this.searchArtists(clean, Math.min(limit, 12)),
+      this.searchAlbums(clean, Math.min(limit, 12)),
+      this.searchPlaylists(clean, 8).catch(() => [])
     ]);
 
-    return { tracks, artists, albums };
+    return { tracks, artists, albums, playlists };
   }
 
   async getCharts(limit = 20): Promise<ChartData> {
@@ -169,12 +181,52 @@ export class DeezerMetadataProvider implements MetadataProvider {
     return (data.data ?? []).map((item) => this.mapTrack(item));
   }
 
-  async getArtistAlbums(artistId: string, limit = 20): Promise<Album[]> {
+  async getArtistAlbums(artistId: string, limit = 500): Promise<Album[]> {
     const rawId = this.stripPrefix(artistId);
-    const data = await this.requestJson<DeezerListResponse<DeezerAlbumRaw>>(
-      `/artist/${encodeURIComponent(rawId)}/albums?limit=${limit}`
-    );
-    return (data.data ?? []).map((item) => this.mapAlbum(item));
+    const cacheKey = `artist-albums-full:${rawId}:${limit}`;
+    const cached = this.cache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value as Album[];
+    }
+
+    const collected: Album[] = [];
+    const seenIds = new Set<string>();
+    const pageLimit = Math.min(100, Math.max(25, limit));
+    let nextEndpoint: string | null = `/artist/${encodeURIComponent(rawId)}/albums?limit=${pageLimit}`;
+    let pageCount = 0;
+
+    while (nextEndpoint && collected.length < limit && pageCount < 8) {
+      const data: DeezerListResponse<DeezerAlbumRaw> =
+        await this.requestJson<DeezerListResponse<DeezerAlbumRaw>>(nextEndpoint);
+      pageCount += 1;
+
+      for (const item of data.data ?? []) {
+        const mapped = this.mapAlbum(item);
+        if (!seenIds.has(mapped.id)) {
+          seenIds.add(mapped.id);
+          collected.push(mapped);
+          if (collected.length >= limit) break;
+        }
+      }
+
+      if (data.next && collected.length < limit) {
+        try {
+          const parsedNext: URL = new URL(data.next);
+          nextEndpoint = `${parsedNext.pathname}${parsedNext.search}`;
+        } catch {
+          nextEndpoint = null;
+        }
+      } else {
+        nextEndpoint = null;
+      }
+    }
+
+    this.cache.set(cacheKey, {
+      value: collected,
+      expiresAt: Date.now() + CACHE_TTL_MS
+    });
+
+    return collected;
   }
 
   async getArtistRelated(artistId: string, limit = 12): Promise<Artist[]> {
@@ -299,6 +351,8 @@ export class DeezerMetadataProvider implements MetadataProvider {
       coverLarge,
       coverXl: hq ?? coverXl,
       releaseDate: raw.release_date,
+      recordType: raw.record_type,
+      explicit: raw.explicit_lyrics,
       trackCount: raw.nb_tracks,
       durationSec: raw.duration,
       genre: raw.genres?.data?.[0]?.name,

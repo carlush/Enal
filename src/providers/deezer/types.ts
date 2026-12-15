@@ -28,6 +28,8 @@ export interface DeezerAlbumRaw {
   cover_xl?: string;
   md5_image?: string;
   release_date?: string;
+  record_type?: string;
+  explicit_lyrics?: boolean;
   nb_tracks?: number;
   duration?: number;
   fans?: number;
@@ -70,6 +72,7 @@ export interface DeezerPlaylistRaw {
 export interface DeezerListResponse<T> {
   data?: T[];
   total?: number;
+  next?: string;
   error?: DeezerErrorPayload;
 }
 

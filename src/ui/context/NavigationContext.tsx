@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useState } from 'react';
+import type { Album } from '@core';
 
 export type AppRoute =
   | { view: 'home' }
@@ -7,7 +8,7 @@ export type AppRoute =
   | { view: 'library'; tab?: 'liked' | 'playlists' }
   | { view: 'plugins' }
   | { view: 'settings' }
-  | { view: 'album'; albumId: string }
+  | { view: 'album'; albumId: string; editions?: Album[] }
   | { view: 'artist'; artistId: string }
   | { view: 'playlist'; playlistId: string };
 

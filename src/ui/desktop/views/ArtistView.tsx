@@ -1,6 +1,16 @@
-import React, { useEffect, useState } from 'react';
-import { Disc3, Play, User } from 'lucide-react';
-import { getAlbumHqUrl, getArtistHqUrl, type Album, type Artist, type Track } from '@core';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Disc3, Loader2, Play, User } from 'lucide-react';
+import {
+  classifyAlbumCategory,
+  deduplicateAlbums,
+  getAlbumHqUrl,
+  getArtistHqUrl,
+  getEffectiveReleaseYear,
+  type Album,
+  type AlbumCategory,
+  type Artist,
+  type Track
+} from '@core';
 import { getEnalRuntime } from '@providers/bootstrap';
 import { useNavigation } from '../../context/NavigationContext';
 import { usePlayer } from '../../context/PlayerContext';
@@ -11,14 +21,19 @@ interface ArtistViewProps {
   artistId: string;
 }
 
+type DiscographyTab = 'all' | AlbumCategory;
+
 export const ArtistView: React.FC<ArtistViewProps> = ({ artistId }) => {
-  const { registry } = getEnalRuntime();
+  const { registry, musicBrainz } = getEnalRuntime();
   const { playTrack } = usePlayer();
   const { navigate } = useNavigation();
 
   const [artist, setArtist] = useState<Artist | null>(null);
   const [topTracks, setTopTracks] = useState<Track[]>([]);
+  const [rawAlbumsCount, setRawAlbumsCount] = useState<number>(0);
   const [albums, setAlbums] = useState<Album[]>([]);
+  const [activeTab, setActiveTab] = useState<DiscographyTab>('all');
+  const [mbEnriching, setMbEnriching] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [showAllTop, setShowAllTop] = useState<boolean>(false);
@@ -35,18 +50,35 @@ export const ArtistView: React.FC<ArtistViewProps> = ({ artistId }) => {
     setLoading(true);
     setError(null);
     setShowAllTop(false);
+    setActiveTab('all');
+    setMbEnriching(false);
 
     Promise.all([
       provider.getArtist(artistId),
       provider.getArtistTopTracks(artistId, 20),
-      provider.getArtistAlbums(artistId, 20)
+      provider.getArtistAlbums(artistId, 500)
     ])
       .then(([artistData, tracksData, albumsData]) => {
         if (cancelled) return;
+        const deduped = deduplicateAlbums(albumsData);
         setArtist(artistData);
         setTopTracks(tracksData);
-        setAlbums(albumsData);
+        setRawAlbumsCount(albumsData.length);
+        setAlbums(deduped);
         setLoading(false);
+
+        // Фоновое обогащение оригинальных дат (first-release-date) и типов через MusicBrainz
+        setMbEnriching(true);
+        musicBrainz
+          .enrichArtistDiscography(artistData.name, deduped)
+          .then((enriched) => {
+            if (cancelled) return;
+            setAlbums(enriched);
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            if (!cancelled) setMbEnriching(false);
+          });
       })
       .catch((err) => {
         if (cancelled) return;
@@ -57,7 +89,21 @@ export const ArtistView: React.FC<ArtistViewProps> = ({ artistId }) => {
     return () => {
       cancelled = true;
     };
-  }, [artistId, registry]);
+  }, [artistId, musicBrainz, registry]);
+
+  const counts = useMemo(() => {
+    const c = { album: 0, single: 0, compilation: 0, live_remix: 0 };
+    for (const a of albums) {
+      const cat = a.category ?? classifyAlbumCategory(a);
+      c[cat] += 1;
+    }
+    return c;
+  }, [albums]);
+
+  const filteredAlbums = useMemo(() => {
+    if (activeTab === 'all') return albums;
+    return albums.filter((a) => (a.category ?? classifyAlbumCategory(a)) === activeTab);
+  }, [activeTab, albums]);
 
   if (loading) {
     return (
@@ -83,6 +129,15 @@ export const ArtistView: React.FC<ArtistViewProps> = ({ artistId }) => {
   }
 
   const displayedTop = showAllTop ? topTracks : topTracks.slice(0, 5);
+  const discographyTabs: Array<{ id: DiscographyTab; label: string }> = [
+    { id: 'all', label: `Все (${albums.length})` },
+    { id: 'album', label: `Альбомы (${counts.album})` },
+    { id: 'single', label: `Синглы и EP (${counts.single})` },
+    { id: 'compilation', label: `Сборники (${counts.compilation})` },
+    ...(counts.live_remix > 0
+      ? [{ id: 'live_remix' as DiscographyTab, label: `Концерты / Ремиксы (${counts.live_remix})` }]
+      : [])
+  ];
 
   return (
     <div className="pb-10 space-y-8">
@@ -103,7 +158,11 @@ export const ArtistView: React.FC<ArtistViewProps> = ({ artistId }) => {
             </h1>
             <div className="mt-2 text-sm text-zinc-300">
               {formatFans(artist.fans) || 'Популярный исполнитель'}
-              {artist.albumCount ? ` · ${artist.albumCount} релизов` : ''}
+              {rawAlbumsCount > 0
+                ? ` · ${rawAlbumsCount} релизов (${albums.length} уникальных)`
+                : artist.albumCount
+                  ? ` · ${artist.albumCount} релизов`
+                  : ''}
             </div>
 
             {topTracks.length > 0 && (
@@ -149,18 +208,60 @@ export const ArtistView: React.FC<ArtistViewProps> = ({ artistId }) => {
       </section>
 
       {albums.length > 0 && (
-        <section className="px-6">
-          <h2 className="text-xl font-bold text-white mb-4">Дискография</h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-            {albums.map((album) => {
+        <section className="px-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <h2 className="text-xl font-bold text-white">Дискография</h2>
+              {mbEnriching && (
+                <span className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400">
+                  <Loader2 className="w-3 h-3 animate-spin text-[#10e8a0]" />
+                  Уточнение дат...
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {discographyTabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                    activeTab === tab.id
+                      ? 'bg-white text-zinc-950'
+                      : 'bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div
+            data-testid="artist-discography-grid"
+            className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4"
+          >
+            {filteredAlbums.map((album) => {
               const cover = getAlbumHqUrl(album);
+              const year = getEffectiveReleaseYear(album);
+              const extraEditions = album.editions && album.editions.length > 1 ? album.editions.length - 1 : 0;
               return (
                 <div
                   key={album.id}
-                  onClick={() => navigate({ view: 'album', albumId: album.id })}
+                  data-album-card-title={album.title}
+                  onClick={() =>
+                    navigate({
+                      view: 'album',
+                      albumId: album.id,
+                      ...(album.editions && album.editions.length > 1
+                        ? { editions: album.editions }
+                        : {})
+                    })
+                  }
                   className="group p-3 rounded-2xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.04] transition-all cursor-pointer"
                 >
-                  <div className="aspect-square rounded-xl overflow-hidden bg-zinc-800 mb-3 shadow-lg flex items-center justify-center">
+                  <div className="aspect-square rounded-xl overflow-hidden bg-zinc-800 mb-3 shadow-lg flex items-center justify-center relative">
                     {cover ? (
                       <img
                         src={cover}
@@ -171,10 +272,24 @@ export const ArtistView: React.FC<ArtistViewProps> = ({ artistId }) => {
                     ) : (
                       <Disc3 className="w-8 h-8 text-zinc-600" />
                     )}
+                    {extraEditions > 0 && (
+                      <span className="absolute right-2 bottom-2 px-1.5 py-0.5 rounded bg-black/75 border border-white/15 text-[10px] font-semibold text-zinc-200">
+                        +{extraEditions} изд.
+                      </span>
+                    )}
                   </div>
                   <div className="text-sm font-semibold text-white truncate">{album.title}</div>
-                  <div className="text-xs text-zinc-400 mt-0.5">
-                    {album.releaseDate ? album.releaseDate.slice(0, 4) : 'Альбом'}
+                  <div className="text-xs text-zinc-400 mt-0.5 flex items-center justify-between gap-2">
+                    <span>{year > 0 ? year : 'Релиз'}</span>
+                    {album.category === 'single' && (
+                      <span className="text-[10px] text-zinc-500">EP / Single</span>
+                    )}
+                    {album.category === 'compilation' && (
+                      <span className="text-[10px] text-zinc-500">Сборник</span>
+                    )}
+                    {album.category === 'live_remix' && (
+                      <span className="text-[10px] text-zinc-500">Live / Remix</span>
+                    )}
                   </div>
                 </div>
               );

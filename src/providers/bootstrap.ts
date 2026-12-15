@@ -12,6 +12,7 @@ import { DeezerMetadataProvider } from './deezer/DeezerMetadataProvider';
 import { DeezerStreamProvider } from './deezer/DeezerStreamProvider';
 import { createDesktopOrWebBridge } from './desktop-bridge';
 import { CustomHiFiStreamProvider } from './hifi/CustomHiFiStreamProvider';
+import { MusicBrainzEnricher } from './musicbrainz/MusicBrainzEnricher';
 import { SoundCloudStreamProvider } from './soundcloud/SoundCloudStreamProvider';
 import { YouTubeMusicStreamProvider } from './youtube-music/YouTubeMusicStreamProvider';
 
@@ -28,6 +29,7 @@ export interface EnalRuntime {
   streamResolver: StreamResolver;
   artworkResolver: ArtworkResolver;
   recommendations: RecommendationEngine;
+  musicBrainz: MusicBrainzEnricher;
   updateHiFiRuntimeState: (next: Partial<HiFiRuntimeCapabilities>) => void;
 }
 
@@ -107,12 +109,14 @@ export function getEnalRuntime(): EnalRuntime {
   streamResolver.setQualityMode(runtimeHiFiState.audioQuality);
   const artworkResolver = new ArtworkResolver();
   const recommendations = new RecommendationEngine();
+  const musicBrainz = new MusicBrainzEnricher();
 
   singletonRuntime = {
     registry,
     streamResolver,
     artworkResolver,
     recommendations,
+    musicBrainz,
     updateHiFiRuntimeState: (next) => {
       Object.assign(runtimeHiFiState, next);
       if (next.audioQuality) {

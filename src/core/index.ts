@@ -5,3 +5,5 @@ export * from './stream-resolver';
 export * from './platform';
 export * from './artwork-resolver';
 export * from './recommendations';
+export * from './search-ranking';
+export * from './discography';

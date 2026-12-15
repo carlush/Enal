@@ -53,6 +53,12 @@ export interface Album {
   durationSec?: number;
   genre?: string;
   fans?: number;
+  explicit?: boolean;
+  recordType?: 'album' | 'ep' | 'single' | 'compile' | string;
+  originalReleaseYear?: number;
+  canonicalGroupTitle?: string;
+  category?: 'album' | 'single' | 'compilation' | 'live_remix';
+  editions?: Album[];
   tracks?: Track[];
 }
 
@@ -101,6 +107,7 @@ export interface SearchResults {
   tracks: Track[];
   artists: Artist[];
   albums: Album[];
+  playlists?: Playlist[];
 }
 
 export interface ChartData {
