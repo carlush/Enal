@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "src/ui/**/*, **/*.css"
+globs: "src/ui/**, src/index.css"
 description: "Правила интерфейса, дизайн-токенов и слотов кастомизации"
 ---
 

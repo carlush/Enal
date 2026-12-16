@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "electron/**/*.ts, electron/**/*.js, electron/**/*.mjs"
+globs: "electron/**"
 description: "Правила бэкенда Electron, сети, аудиодвижка и безопасности"
 ---
 

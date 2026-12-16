@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "src/core/**/*, src/providers/**/*"
+globs: "src/core/**, src/providers/**"
 description: "Правила платформонезависимого ядра, метаданных и модели трека"
 ---
 

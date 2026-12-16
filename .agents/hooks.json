@@ -1,0 +1,11 @@
+{
+  "enal-verify-on-stop": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/stop-verify.mjs || fnm exec --using=default node ./hooks/stop-verify.mjs",
+        "timeout": 120
+      }
+    ]
+  }
+}
