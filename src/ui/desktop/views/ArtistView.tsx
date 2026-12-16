@@ -37,6 +37,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({ artistId }) => {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [showAllTop, setShowAllTop] = useState<boolean>(false);
+  const [avatarError, setAvatarError] = useState<boolean>(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -50,6 +51,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({ artistId }) => {
     setLoading(true);
     setError(null);
     setShowAllTop(false);
+    setAvatarError(false);
     setActiveTab('all');
     setMbEnriching(false);
 
@@ -128,6 +130,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({ artistId }) => {
     );
   }
 
+  const avatarUrl = artist.pictureXl ?? getArtistHqUrl(artist);
   const displayedTop = showAllTop ? topTracks : topTracks.slice(0, 5);
   const discographyTabs: Array<{ id: DiscographyTab; label: string }> = [
     { id: 'all', label: `Все (${albums.length})` },
@@ -143,11 +146,18 @@ export const ArtistView: React.FC<ArtistViewProps> = ({ artistId }) => {
     <div className="pb-10 space-y-8">
       <div className="relative overflow-hidden px-6 pt-8 pb-7 bg-gradient-to-b from-[#10e8a0]/12 via-white/[0.03] to-transparent">
         <div className="flex flex-col sm:flex-row items-center sm:items-end gap-6">
-          <img
-            src={artist.pictureXl ?? getArtistHqUrl(artist)}
-            alt={artist.name}
-            className="w-40 h-40 sm:w-48 sm:h-48 rounded-full object-cover shadow-[0_20px_60px_rgba(0,0,0,0.7)] shrink-0 border-2 border-white/10"
-          />
+          {avatarUrl && !avatarError ? (
+            <img
+              src={avatarUrl}
+              alt={artist.name}
+              onError={() => setAvatarError(true)}
+              className="w-40 h-40 sm:w-48 sm:h-48 rounded-full object-cover shadow-[0_20px_60px_rgba(0,0,0,0.7)] shrink-0 border-2 border-white/10"
+            />
+          ) : (
+            <div className="w-40 h-40 sm:w-48 sm:h-48 rounded-full bg-white/[0.06] flex items-center justify-center shadow-[0_20px_60px_rgba(0,0,0,0.7)] shrink-0 border-2 border-white/10">
+              <User className="w-16 h-16 text-zinc-500" />
+            </div>
+          )}
 
           <div className="min-w-0 flex-1 text-center sm:text-left">
             <div className="text-xs font-semibold uppercase tracking-widest text-[#10e8a0]">

@@ -13,6 +13,11 @@ export interface YtmThumbnailContainer {
       thumbnails?: YtmThumbnail[];
     };
   };
+  croppedSquareThumbnailRenderer?: {
+    thumbnail?: {
+      thumbnails?: YtmThumbnail[];
+    };
+  };
   thumbnail?: {
     thumbnails?: YtmThumbnail[];
   };
@@ -87,6 +92,16 @@ export interface YtmResponsiveListItemRenderer {
     };
   };
   navigationEndpoint?: YtmNavigationEndpoint;
+  doubleTapCommand?: YtmNavigationEndpoint;
+  menu?: {
+    menuRenderer?: {
+      items?: Array<{
+        menuNavigationItemRenderer?: {
+          navigationEndpoint?: YtmNavigationEndpoint;
+        };
+      }>;
+    };
+  };
   flexColumns?: Array<{
     musicResponsiveListItemFlexColumnRenderer?: {
       text?: YtmText;
@@ -153,6 +168,7 @@ export interface YtmHeaderRenderer {
   } & YtmText;
   thumbnail?: YtmThumbnailContainer;
   foregroundThumbnail?: YtmThumbnailContainer;
+  backgroundThumbnail?: YtmThumbnailContainer;
   subscriptionButton?: {
     subscribeButtonRenderer?: {
       subscriberCountText?: YtmText;
@@ -186,6 +202,7 @@ export interface YtmBrowseResponse {
     singleColumnBrowseResultsRenderer?: {
       tabs?: Array<{
         tabRenderer?: {
+          selected?: boolean;
           content?: {
             sectionListRenderer?: {
               contents?: Array<Record<string, unknown>>;
@@ -197,6 +214,7 @@ export interface YtmBrowseResponse {
     twoColumnBrowseResultsRenderer?: {
       tabs?: Array<{
         tabRenderer?: {
+          selected?: boolean;
           content?: {
             sectionListRenderer?: {
               contents?: Array<Record<string, unknown>>;
@@ -210,6 +228,16 @@ export interface YtmBrowseResponse {
         };
       };
     };
+    sectionListRenderer?: {
+      contents?: Array<Record<string, unknown>>;
+    };
+  };
+  microformat?: {
+    microformatDataRenderer?: {
+      thumbnail?: {
+        thumbnails?: YtmThumbnail[];
+      };
+    };
   };
 }
 
@@ -221,6 +249,7 @@ export interface YtmSearchResponse {
     tabbedSearchResultsRenderer?: {
       tabs?: Array<{
         tabRenderer?: {
+          selected?: boolean;
           content?: {
             sectionListRenderer?: {
               contents?: Array<Record<string, unknown>>;
@@ -228,6 +257,9 @@ export interface YtmSearchResponse {
           };
         };
       }>;
+    };
+    sectionListRenderer?: {
+      contents?: Array<Record<string, unknown>>;
     };
   };
 }

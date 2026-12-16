@@ -123,6 +123,7 @@ function registerIpcHandlers(): void {
             ...(options?.headers ?? {})
           },
           body: options?.body,
+          ...(options?.credentials ? { credentials: options.credentials } : {}),
           signal: controller.signal
         });
 

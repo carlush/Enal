@@ -1,7 +1,8 @@
 import type { MetadataProvider } from './providers';
 import type { Album, Artist, Playlist, Track } from './types';
 
-const TASTE_STORAGE_KEY = 'enal:taste-profile:v1';
+const TASTE_STORAGE_KEY = 'enal:taste-profile:v2';
+const LEGACY_TASTE_STORAGE_KEY = 'enal:taste-profile:v1';
 const HOME_FEED_CACHE_TTL_MS = 5 * 60 * 1000;
 
 interface ArtistTasteEntry {
@@ -31,17 +32,35 @@ function readProfile(): TasteProfile {
     if (typeof localStorage === 'undefined') {
       return { artists: {}, recentTrackIds: [], recentMixIds: [] };
     }
+    if (localStorage.getItem(LEGACY_TASTE_STORAGE_KEY)) {
+      localStorage.removeItem(LEGACY_TASTE_STORAGE_KEY);
+    }
     const raw = localStorage.getItem(TASTE_STORAGE_KEY);
     if (!raw) return { artists: {}, recentTrackIds: [], recentMixIds: [] };
     const parsed = JSON.parse(raw) as Partial<TasteProfile>;
+    const cleanArtists: Record<string, ArtistTasteEntry> = {};
+    for (const [key, entry] of Object.entries(parsed.artists ?? {})) {
+      if (entry?.id && !entry.id.startsWith('deezer:')) {
+        cleanArtists[key] = entry;
+      }
+    }
     return {
-      artists: parsed.artists ?? {},
+      artists: cleanArtists,
       recentTrackIds: Array.isArray(parsed.recentTrackIds) ? parsed.recentTrackIds : [],
       recentMixIds: Array.isArray(parsed.recentMixIds) ? parsed.recentMixIds : []
     };
   } catch {
     return { artists: {}, recentTrackIds: [], recentMixIds: [] };
   }
+}
+
+function isFeedPopulated(data: HomeFeedData): boolean {
+  return (
+    data.mixes.length > 0 ||
+    data.trendingPlaylists.length > 0 ||
+    data.popularAlbums.length > 0 ||
+    data.similarArtists.length > 0
+  );
 }
 
 function writeProfile(profile: TasteProfile): void {
@@ -134,7 +153,7 @@ export class RecommendationEngine {
 
   getTopArtists(limit = 3): ArtistTasteEntry[] {
     return Object.values(this.profile.artists)
-      .filter((a) => a.score > 0 && Boolean(a.id))
+      .filter((a) => a.score > 0 && Boolean(a.id) && !a.id.startsWith('deezer:'))
       .sort((a, b) => b.score - a.score || b.lastUpdated - a.lastUpdated)
       .slice(0, limit);
   }
@@ -179,10 +198,12 @@ export class RecommendationEngine {
 
     const task = this.computeHomeFeed(provider)
       .then((data) => {
-        this.homeFeedCache = {
-          data,
-          expiresAt: Date.now() + HOME_FEED_CACHE_TTL_MS
-        };
+        if (isFeedPopulated(data)) {
+          this.homeFeedCache = {
+            data,
+            expiresAt: Date.now() + HOME_FEED_CACHE_TTL_MS
+          };
+        }
         return data;
       })
       .finally(() => {
@@ -208,20 +229,41 @@ export class RecommendationEngine {
     let similarArtists: Artist[] = charts.artists;
     let similarArtistsTitle = 'Популярные артисты';
 
-    const primaryAnchor = anchorArtists[0];
-    const secondaryAnchor = anchorArtists[1];
+    let primaryAnchor: { id: string; name: string } | undefined = anchorArtists[0];
+    let secondaryAnchor: { id: string; name: string } | undefined = anchorArtists[1];
+    let usedTasteAnchors = topTasteArtists.length > 0;
 
     // 1. Собираем данные для персональных миксов через /artist/{id}/radio, /top, /related
-    const [primaryRadio, primaryRelated, secondaryRadio] = await Promise.all([
+    let [primaryRadio, primaryRelated, secondaryRadio] = await Promise.all([
       primaryAnchor ? provider.getArtistRadio(primaryAnchor.id, 18).catch(() => []) : Promise.resolve([]),
       primaryAnchor ? provider.getArtistRelated(primaryAnchor.id, 12).catch(() => []) : Promise.resolve([]),
       secondaryAnchor ? provider.getArtistRadio(secondaryAnchor.id, 15).catch(() => []) : Promise.resolve([])
     ]);
 
-    if (primaryRelated.length > 0 && topTasteArtists.length > 0) {
+    if (
+      usedTasteAnchors &&
+      primaryRadio.length === 0 &&
+      primaryRelated.length === 0 &&
+      charts.artists.length > 0
+    ) {
+      usedTasteAnchors = false;
+      primaryAnchor = { id: charts.artists[0].id, name: charts.artists[0].name };
+      secondaryAnchor = charts.artists[1]
+        ? { id: charts.artists[1].id, name: charts.artists[1].name }
+        : undefined;
+      [primaryRadio, primaryRelated, secondaryRadio] = await Promise.all([
+        provider.getArtistRadio(primaryAnchor.id, 18).catch(() => []),
+        provider.getArtistRelated(primaryAnchor.id, 12).catch(() => []),
+        secondaryAnchor
+          ? provider.getArtistRadio(secondaryAnchor.id, 15).catch(() => [])
+          : Promise.resolve([])
+      ]);
+    }
+
+    if (primaryRelated.length > 0 && usedTasteAnchors && primaryAnchor) {
       similarArtists = primaryRelated;
       similarArtistsTitle = `Похожие на ${primaryAnchor.name}`;
-    } else if (primaryRelated.length > 0) {
+    } else if (primaryRelated.length > 0 && primaryAnchor) {
       similarArtists = primaryRelated;
       similarArtistsTitle = `Похожие артисты · рядом с ${primaryAnchor.name}`;
     }
@@ -236,7 +278,7 @@ export class RecommendationEngine {
     if (dailyTracks.length > 0) {
       const dailyCollage = pickCollageCovers(dailyTracks);
       const basedOnText =
-        topTasteArtists.length > 0
+        usedTasteAnchors
           ? `Собрано для вас на основе прослушиваний и лайков: ${topTasteArtists.map((a) => a.name).join(', ')}`
           : `Стартовый микс дня на основе мирового чарта и радиостанции ${primaryAnchor?.name ?? 'Enal'}`;
 
@@ -286,7 +328,7 @@ export class RecommendationEngine {
             .map((a) => a.name)
             .join(', ') || primaryAnchor.name,
           reason:
-            topTasteArtists.length > 0
+            usedTasteAnchors
               ? `Собрано для вас на основе вашего интереса к ${primaryAnchor.name} и связанных исполнителей`
               : `Подборка родственных исполнителей и радио-волны ${primaryAnchor.name}`,
           creator: 'Enal Радио',
@@ -326,7 +368,7 @@ export class RecommendationEngine {
             .map((a) => a.name)
             .join(', ') || secondaryAnchor.name,
           reason:
-            topTasteArtists.length > 1
+            usedTasteAnchors && topTasteArtists.length > 1
               ? `Собрано для вас на основе вашего интереса к ${secondaryAnchor.name}`
               : `Волна и похожие исполнители вокруг ${secondaryAnchor.name}`,
           creator: 'Enal Радио',

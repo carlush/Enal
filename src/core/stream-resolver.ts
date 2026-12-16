@@ -2,7 +2,8 @@ import type { PluginRegistry } from './plugin-registry';
 import type { StreamResolveOptions } from './providers';
 import type { AudioQualityMode, ResolvedStream, Track } from './types';
 
-const STORAGE_KEY = 'enal:stream-cache:v1';
+const STORAGE_KEY = 'enal:stream-cache:v2';
+const LEGACY_STORAGE_KEY = 'enal:stream-cache:v1';
 const EXPIRY_SAFETY_MARGIN_MS = 5 * 60 * 1000; // Обновляем поток за 5 минут до истечения срока
 const MAX_PERSISTED_ENTRIES = 150;
 
@@ -198,6 +199,9 @@ export class StreamResolver {
   private loadPersistedCache(): void {
     try {
       if (typeof localStorage === 'undefined') return;
+      if (localStorage.getItem(LEGACY_STORAGE_KEY)) {
+        localStorage.removeItem(LEGACY_STORAGE_KEY);
+      }
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw) as Record<string, ResolvedStream>;

@@ -4,18 +4,18 @@
 
 ## Общая статистика
 
-- **Исходных файлов**: 57 | **Строк кода**: 13873 | **Слоёв**: 10 | **IPC-каналов**: 13 | **CSS-токенов (`:root`)**: 5
+- **Исходных файлов**: 57 | **Строк кода**: 14242 | **Слоёв**: 10 | **IPC-каналов**: 13 | **CSS-токенов (`:root`)**: 5
 - **Слои**: `electron/`, `src/core/`, `src/providers/`, `src/config/`, `src/`, `src/ui/`, `src/ui/context/`, `src/ui/shared/`, `src/ui/desktop/`, `src/ui/utils/`
 
 ## Модули по слоям
 
-### `electron/` (9 файл., 2963 строк)
+### `electron/` (9 файл., 2964 строк)
 
 | Файл | Строк | Описание | Экспорты |
 | --- | ---: | --- | --- |
 | `electron/hifi-api-stream.ts` | 448 | Провайдер пользовательского Hi-Fi API (инстанс задаётся пользователем в настройках, без захардкоженных доме... | `CustomHiFiStreamEngine`, `customHiFiEngine` |
 | `electron/innertube-player.ts` | 1198 | Нативный 1-в-1 резолвер аудиопотоков YouTube Music через прямой InnerTube API. | `TrackMatchRecord`, `YtmSongCandidate`, `ANTI_STUDIO_KEYWORDS`, `InnerTubeStage1Result`, `InnerTubeResolveOutput`, `InnerTubeAudioPlayer`, `rankCandidates`, `extractTitleCore`, `isDurationMismatch`, `scoreStudioCandidate`, `normalizeText`, `stripParentheticals`, `tokenOverlap` |
-| `electron/main.ts` | 299 | — | — |
+| `electron/main.ts` | 300 | — | — |
 | `electron/net-fetch.ts` | 183 | — | `formatNetworkError`, `electronFetch` |
 | `electron/preload.ts` | 60 | — | `EnalNativeApi` |
 | `electron/proxy-manager.ts` | 149 | — | `DEFAULT_APP_SETTINGS`, `loadAppSettings`, `validateAppSettings`, `saveAppSettings`, `applyAppSettings` |
@@ -23,7 +23,7 @@
 | `electron/stream-proxy.ts` | 252 | Локальный HTTP-прокси аудиопотоков (127.0.0.1) с поддержкой Range-запросов (HTTP 206) | `StreamRegistrationPayload`, `LocalAudioStreamProxy` |
 | `electron/stream-resolver.ts` | 194 | Основной Electron-резолвер аудиопотоков (YouTube Music Innertube 1-в-1 + Custom Hi-Fi API). | `ElectronStreamResolver` |
 
-### `src/core/` (10 файл., 1724 строк)
+### `src/core/` (10 файл., 1771 строк)
 
 | Файл | Строк | Описание | Экспорты |
 | --- | ---: | --- | --- |
@@ -33,12 +33,12 @@
 | `src/core/platform.ts` | 14 | — | `setPlatformBridge`, `getPlatformBridge` |
 | `src/core/plugin-registry.ts` | 133 | — | `PluginStatus`, `RegisteredPluginKind`, `RegisteredPlugin`, `PluginRegistry` |
 | `src/core/providers.ts` | 84 | — | `PluginCapability`, `PluginTargetPlatform`, `PluginManifest`, `StreamResolveOptions`, `MetadataProvider`, `AudioStreamProvider`, `DspPlugin`, `IntegrationPlugin` |
-| `src/core/recommendations.ts` | 386 | — | `HomeFeedData`, `RecommendationEngine` |
+| `src/core/recommendations.ts` | 428 | — | `HomeFeedData`, `RecommendationEngine` |
 | `src/core/search-ranking.ts` | 191 | Ранжирование результатов поиска и выбор карточки «Лучший результат» (Top Result). | `TopResult`, `normalizeSearchText`, `rankArtistsByPopularity`, `computeTopResult` |
-| `src/core/stream-resolver.ts` | 230 | — | `StreamCacheStats`, `StreamResolver` |
-| `src/core/types.ts` | 288 | — | `ArtistRef`, `ArtworkSet`, `Track`, `Album`, `Artist`, `Genre`, `Playlist`, `SearchResults`, `ChartData`, `ResolvedStream`, `RepeatMode`, `PlaybackStatus`, `MediaKeyAction`, `ToastItem`, `HttpRequestOptions`, `HttpResponse`, `ProxyMode`, `AudioQualityMode`, `DspPresetId`, `SecretKeyName`, `SecretStatus`, `HiFiConnectionTestReport`, `ProxySettings`, `AppSettings`, `StreamResolveRequest`, `StreamResolveResponse`, `ServiceCheckResult`, `DiagnosticsReport`, `PlatformBridge` |
+| `src/core/stream-resolver.ts` | 234 | — | `StreamCacheStats`, `StreamResolver` |
+| `src/core/types.ts` | 289 | — | `ArtistRef`, `ArtworkSet`, `Track`, `Album`, `Artist`, `Genre`, `Playlist`, `SearchResults`, `ChartData`, `ResolvedStream`, `RepeatMode`, `PlaybackStatus`, `MediaKeyAction`, `ToastItem`, `HttpRequestOptions`, `HttpResponse`, `ProxyMode`, `AudioQualityMode`, `DspPresetId`, `SecretKeyName`, `SecretStatus`, `HiFiConnectionTestReport`, `ProxySettings`, `AppSettings`, `StreamResolveRequest`, `StreamResolveResponse`, `ServiceCheckResult`, `DiagnosticsReport`, `PlatformBridge` |
 
-### `src/providers/` (8 файл., 2753 строк)
+### `src/providers/` (8 файл., 3040 строк)
 
 | Файл | Строк | Описание | Экспорты |
 | --- | ---: | --- | --- |
@@ -46,10 +46,10 @@
 | `src/providers/desktop-bridge.ts` | 103 | — | `createDesktopOrWebBridge` |
 | `src/providers/hifi/CustomHiFiStreamProvider.ts` | 91 | Провайдер пользовательского Hi-Fi API (инстанс задаётся в настройках, поиск по ISRC и названию). | `CUSTOM_HIFI_MANIFEST`, `CustomHiFiConfigState`, `CustomHiFiStreamProvider` |
 | `src/providers/musicbrainz/MusicBrainzEnricher.ts` | 291 | Фоновый обогатитель дискографии через MusicBrainz WS2 API. | `MusicBrainzEnricher` |
-| `src/providers/youtube-music/types.ts` | 259 | Типы ответов YouTube Music Innertube (WEB_REMIX) для парсинга каталога 1-в-1. | `YtmThumbnail`, `YtmThumbnailContainer`, `YtmBrowseEndpoint`, `YtmWatchEndpoint`, `YtmWatchPlaylistEndpoint`, `YtmNavigationEndpoint`, `YtmRun`, `YtmText`, `YtmBadge`, `YtmResponsiveListItemRenderer`, `YtmTwoRowItemRenderer`, `YtmNavigationButtonRenderer`, `YtmPlaylistPanelVideoRenderer`, `YtmSectionContentItem`, `YtmHeaderRenderer`, `YtmBrowseResponse`, `YtmSearchResponse`, `YtmNextResponse` |
-| `src/providers/youtube-music/YouTubeMusicMetadataProvider.ts` | 548 | — | `YTM_CATALOG_MANIFEST`, `YouTubeMusicMetadataProvider` |
+| `src/providers/youtube-music/types.ts` | 291 | Типы ответов YouTube Music Innertube (WEB_REMIX) для парсинга каталога 1-в-1. | `YtmThumbnail`, `YtmThumbnailContainer`, `YtmBrowseEndpoint`, `YtmWatchEndpoint`, `YtmWatchPlaylistEndpoint`, `YtmNavigationEndpoint`, `YtmRun`, `YtmText`, `YtmBadge`, `YtmResponsiveListItemRenderer`, `YtmTwoRowItemRenderer`, `YtmNavigationButtonRenderer`, `YtmPlaylistPanelVideoRenderer`, `YtmSectionContentItem`, `YtmHeaderRenderer`, `YtmBrowseResponse`, `YtmSearchResponse`, `YtmNextResponse` |
+| `src/providers/youtube-music/YouTubeMusicMetadataProvider.ts` | 582 | — | `YTM_CATALOG_MANIFEST`, `YouTubeMusicMetadataProvider` |
 | `src/providers/youtube-music/YouTubeMusicStreamProvider.ts` | 108 | Прямой 1-в-1 аудиопровайдер YouTube Music через нативный Electron Innertube API (Opus / AAC). | `YOUTUBE_MUSIC_MANIFEST`, `resolveTrackVideoId`, `YouTubeMusicStreamProvider` |
-| `src/providers/youtube-music/ytm-parser.ts` | 1239 | Чистый парсер и нормализатор сущностей каталога YouTube Music Innertube (WEB_REMIX). | `YTM_ID_PREFIX`, `isValidVideoId`, `stripYtmPrefix`, `formatYtmId`, `runsToText`, `parseDurationText`, `parseHumanDurationPhrase`, `parseAudienceCount`, `extractThumbnailArray`, `buildNormalizedArtwork`, `isAnomalousTrack`, `TrackParseFallback`, `parseTrackListItem`, `parseArtistListItem`, `parseAlbumListItem`, `parsePlaylistListItem`, `ParsedTwoRowResult`, `parseTwoRowItem`, `parseSearchShelfItems`, `parseAlbumBrowseResponse`, `parsePlaylistBrowseResponse`, `ParsedArtistPage`, `parseArtistBrowseResponse`, `parseDiscographyBrowseResponse`, `parseNextRadioResponse`, `parseGenresResponse`, `parseGenrePlaylistsResponse`, `extractBrowseShelves` |
+| `src/providers/youtube-music/ytm-parser.ts` | 1460 | Чистый парсер и нормализатор сущностей каталога YouTube Music Innertube (WEB_REMIX). | `YTM_ID_PREFIX`, `isValidVideoId`, `stripYtmPrefix`, `formatYtmId`, `runsToText`, `parseDurationText`, `parseHumanDurationPhrase`, `parseAudienceCount`, `extractThumbnailArray`, `buildNormalizedArtwork`, `isAnomalousTrack`, `TrackParseFallback`, `parseTrackListItem`, `parseArtistListItem`, `parseAlbumListItem`, `parsePlaylistListItem`, `ParsedTwoRowResult`, `parseTwoRowItem`, `parseSearchShelfItems`, `parseAlbumBrowseResponse`, `parsePlaylistBrowseResponse`, `ParsedArtistPage`, `parseArtistBrowseResponse`, `parseDiscographyBrowseResponse`, `parseNextRadioResponse`, `parseGenresResponse`, `parseGenrePlaylistsResponse`, `extractBrowseShelves` |
 
 ### `src/config/` (1 файл., 71 строк)
 
@@ -90,7 +90,7 @@
 | `src/ui/shared/ToastContainer.tsx` | 53 | — | `ToastContainer` |
 | `src/ui/shared/TrackRow.tsx` | 275 | — | `TrackRow` |
 
-### `src/ui/desktop/` (15 файл., 4210 строк)
+### `src/ui/desktop/` (15 файл., 4244 строк)
 
 | Файл | Строк | Описание | Экспорты |
 | --- | ---: | --- | --- |
@@ -101,9 +101,9 @@
 | `src/ui/desktop/Sidebar.tsx` | 225 | — | `Sidebar` |
 | `src/ui/desktop/TopBar.tsx` | 121 | — | `TopBar` |
 | `src/ui/desktop/views/AlbumView.tsx` | 252 | — | `AlbumView` |
-| `src/ui/desktop/views/ArtistView.tsx` | 302 | — | `ArtistView` |
+| `src/ui/desktop/views/ArtistView.tsx` | 312 | — | `ArtistView` |
 | `src/ui/desktop/views/BrowseView.tsx` | 225 | — | `BrowseView` |
-| `src/ui/desktop/views/HomeView.tsx` | 539 | — | `HomeView` |
+| `src/ui/desktop/views/HomeView.tsx` | 563 | — | `HomeView` |
 | `src/ui/desktop/views/LibraryView.tsx` | 175 | — | `LibraryView` |
 | `src/ui/desktop/views/PlaylistView.tsx` | 209 | — | `PlaylistView` |
 | `src/ui/desktop/views/PluginsView.tsx` | 268 | — | `PluginsView` |

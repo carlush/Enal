@@ -246,6 +246,12 @@ export const HomeView: React.FC = () => {
     quickSlots.push({ kind: 'playlist', playlist: pl });
   }
 
+  const hasFeedContent =
+    feed.mixes.length > 0 ||
+    feed.trendingPlaylists.length > 0 ||
+    feed.popularAlbums.length > 0 ||
+    feed.similarArtists.length > 0;
+
   return (
     <div className="p-6 pb-10 space-y-9">
       {/* Динамическое приветствие и сетка быстрого доступа 2×3 */}
@@ -532,6 +538,24 @@ export const HomeView: React.FC = () => {
               </div>
             ))}
           </div>
+        </section>
+      )}
+
+      {!hasFeedContent && (
+        <section className="p-8 rounded-2xl bg-white/[0.03] border border-white/[0.06] flex flex-col items-center justify-center text-center">
+          <Disc3 className="w-10 h-10 text-zinc-500 mb-3" />
+          <div className="text-base font-semibold text-white">Подборки временно недоступны</div>
+          <p className="text-xs text-zinc-400 mt-1 max-w-md">
+            Не удалось получить рекомендации YouTube Music. Проверьте сеть или прокси и попробуйте снова.
+          </p>
+          <button
+            type="button"
+            onClick={() => void loadFeed(true)}
+            className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#10e8a0] hover:bg-[#2bf0ae] text-zinc-950 text-xs font-semibold cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Обновить главную
+          </button>
         </section>
       )}
     </div>

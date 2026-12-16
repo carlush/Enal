@@ -98,6 +98,7 @@ export class YouTubeMusicMetadataProvider implements MetadataProvider {
     const url = `${YTM_API_BASE}/${endpoint}?prettyPrint=false`;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
+      'Accept-Language': 'en-US,en;q=0.9',
       'User-Agent': WEB_REMIX_UA,
       Origin: 'https://music.youtube.com',
       Referer: 'https://music.youtube.com/'
@@ -123,6 +124,7 @@ export class YouTubeMusicMetadataProvider implements MetadataProvider {
           },
           ...payload
         }),
+        credentials: 'omit',
         timeoutMs: 12000
       }
     );
@@ -137,7 +139,12 @@ export class YouTubeMusicMetadataProvider implements MetadataProvider {
       this.visitorData = nextVisitorData;
     }
 
-    if (cacheKey) {
+    if (
+      cacheKey &&
+      data &&
+      typeof data === 'object' &&
+      ('contents' in data || 'header' in data)
+    ) {
       this.cache.set(cacheKey, {
         value: data,
         expiresAt: Date.now() + CACHE_TTL_MS
@@ -259,22 +266,22 @@ export class YouTubeMusicMetadataProvider implements MetadataProvider {
         ? extractBrowseShelves(chartsRes.value, this.id)
         : { albums: [], artists: [], playlists: [], tracks: [] };
 
-    const artists = dedupeById([
-      ...chartsShelves.artists,
-      ...exploreShelves.artists,
-      ...homeShelves.artists
+    let playlists = dedupeById([
+      ...homeShelves.playlists,
+      ...chartsShelves.playlists,
+      ...exploreShelves.playlists
     ]).slice(0, limit);
 
-    const albums = dedupeById([
+    let albums = dedupeById([
       ...exploreShelves.albums,
       ...homeShelves.albums,
       ...chartsShelves.albums
     ]).slice(0, limit);
 
-    const playlists = dedupeById([
-      ...homeShelves.playlists,
-      ...chartsShelves.playlists,
-      ...exploreShelves.playlists
+    let artists = dedupeById([
+      ...chartsShelves.artists,
+      ...exploreShelves.artists,
+      ...homeShelves.artists
     ]).slice(0, limit);
 
     let tracks = dedupeById([
@@ -282,6 +289,13 @@ export class YouTubeMusicMetadataProvider implements MetadataProvider {
       ...exploreShelves.tracks,
       ...homeShelves.tracks
     ]).slice(0, limit);
+
+    if (playlists.length === 0) {
+      playlists = await this.searchPlaylists('top hits', Math.min(limit, 12)).catch(() => []);
+    }
+    if (albums.length === 0) {
+      albums = await this.searchAlbums('top albums', Math.min(limit, 12)).catch(() => []);
+    }
 
     if (tracks.length < Math.min(10, limit) && playlists.length > 0) {
       const seedChartPlaylist = chartsShelves.playlists[0] ?? playlists[0];
@@ -299,6 +313,24 @@ export class YouTubeMusicMetadataProvider implements MetadataProvider {
       tracks = await this.searchTracks('top hits', limit).catch(() => []);
     }
 
+    if (artists.length === 0) {
+      const derived = new Map<string, Artist>();
+      for (const t of tracks) {
+        if (t.artistId && t.artist && !derived.has(t.artistId)) {
+          derived.set(t.artistId, {
+            id: t.artistId,
+            sourceId: stripYtmPrefix(t.artistId),
+            providerId: this.id,
+            name: t.artist
+          });
+        }
+      }
+      artists =
+        derived.size > 0
+          ? Array.from(derived.values()).slice(0, limit)
+          : await this.searchArtists('popular', Math.min(limit, 10)).catch(() => []);
+    }
+
     const result: ChartData = {
       tracks,
       albums,
@@ -306,10 +338,12 @@ export class YouTubeMusicMetadataProvider implements MetadataProvider {
       playlists
     };
 
-    this.cache.set(cacheKey, {
-      value: result,
-      expiresAt: Date.now() + CACHE_TTL_MS
-    });
+    if (tracks.length > 0 || playlists.length > 0 || albums.length > 0 || artists.length > 0) {
+      this.cache.set(cacheKey, {
+        value: result,
+        expiresAt: Date.now() + CACHE_TTL_MS
+      });
+    }
     return result;
   }
 

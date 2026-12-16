@@ -169,6 +169,7 @@ export interface HttpRequestOptions {
   headers?: Record<string, string>;
   body?: string;
   timeoutMs?: number;
+  credentials?: 'omit' | 'include' | 'same-origin';
 }
 
 export interface HttpResponse<T = unknown> {
