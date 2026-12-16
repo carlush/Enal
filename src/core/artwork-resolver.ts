@@ -5,62 +5,70 @@ const ULTRA_CACHE_KEY = 'enal:ultra-artwork:v1';
 const MAX_ULTRA_CACHE = 200;
 
 /**
- * Приводит URL обложки Deezer CDN к нужному размеру (по умолчанию лёгкий 500x500-85 вместо тяжёлого 1800x1800).
+ * Нормализует URL обложки YouTube Music / Google CDN (googleusercontent.com, ggpht.com) к заданному квадратному размеру
+ * без размытых превью =w60-h60. По умолчанию используется сбалансированный размер 500x500.
  */
-export function upgradeDeezerArtworkUrl(
+export function normalizeYtmArtworkUrl(
   url: string | undefined,
-  size = 500,
-  quality = 85
+  size = 500
 ): string | undefined {
   if (!url) return undefined;
-  if (url.includes('dzcdn.net/images/')) {
-    return url.replace(
-      /\/\d+x\d+-\d+-\d+-\d+-\d+\.(jpg|png|webp)$/i,
-      `/${size}x${size}-000000-${quality}-0-0.jpg`
-    );
+  const normalizedProtocol = url.startsWith('//') ? `https:${url}` : url;
+  if (
+    normalizedProtocol.includes('googleusercontent.com') ||
+    normalizedProtocol.includes('ggpht.com')
+  ) {
+    if (/=w\d+-h\d+/i.test(normalizedProtocol)) {
+      return normalizedProtocol.replace(
+        /=w\d+-h\d+(-p)?[^/]*$/i,
+        (_, portrait) => `=w${size}-h${size}${portrait ?? ''}-l90-rj`
+      );
+    }
+    if (/=s\d+[^/]*$/i.test(normalizedProtocol)) {
+      return normalizedProtocol.replace(/=s\d+[^/]*$/i, `=s${size}`);
+    }
   }
-  return url;
+  return normalizedProtocol;
 }
 
 export function getTrackThumbUrl(track: Pick<Track, 'artwork' | 'coverMedium' | 'coverLarge' | 'coverSmall'>): string | undefined {
-  return track.artwork?.thumb ?? track.coverMedium ?? track.coverLarge ?? track.coverSmall;
+  return (
+    track.artwork?.thumb ??
+    normalizeYtmArtworkUrl(track.coverMedium ?? track.coverLarge ?? track.coverSmall, 300)
+  );
 }
 
 export function getTrackHqUrl(track: Pick<Track, 'artwork' | 'coverXl' | 'coverLarge' | 'coverMedium'>): string | undefined {
   return (
     track.artwork?.hq ??
-    track.coverLarge ??
-    upgradeDeezerArtworkUrl(track.coverXl, 500, 85) ??
-    track.coverMedium ??
-    track.coverXl
+    normalizeYtmArtworkUrl(track.coverLarge, 500) ??
+    normalizeYtmArtworkUrl(track.coverXl, 500) ??
+    normalizeYtmArtworkUrl(track.coverMedium, 500)
   );
 }
 
 export function getAlbumHqUrl(album: Pick<Album, 'artwork' | 'coverXl' | 'coverLarge' | 'coverMedium'>): string | undefined {
   return (
     album.artwork?.hq ??
-    album.coverLarge ??
-    upgradeDeezerArtworkUrl(album.coverXl, 500, 85) ??
-    album.coverMedium ??
-    album.coverXl
+    normalizeYtmArtworkUrl(album.coverLarge, 500) ??
+    normalizeYtmArtworkUrl(album.coverXl, 500) ??
+    normalizeYtmArtworkUrl(album.coverMedium, 500)
   );
 }
 
 export function getArtistHqUrl(artist: Pick<Artist, 'pictureXl' | 'pictureLarge' | 'pictureMedium'>): string | undefined {
   return (
-    artist.pictureLarge ??
-    upgradeDeezerArtworkUrl(artist.pictureXl, 500, 85) ??
-    artist.pictureMedium ??
-    artist.pictureXl
+    normalizeYtmArtworkUrl(artist.pictureLarge, 500) ??
+    normalizeYtmArtworkUrl(artist.pictureXl, 500) ??
+    normalizeYtmArtworkUrl(artist.pictureMedium, 500)
   );
 }
 
 export function getPlaylistHqUrl(playlist: Pick<Playlist, 'coverXl' | 'coverLarge' | 'coverMedium'>): string | undefined {
   return (
-    playlist.coverLarge ??
-    upgradeDeezerArtworkUrl(playlist.coverXl, 500, 85) ??
-    playlist.coverMedium ??
-    playlist.coverXl
+    normalizeYtmArtworkUrl(playlist.coverLarge, 500) ??
+    normalizeYtmArtworkUrl(playlist.coverXl, 500) ??
+    normalizeYtmArtworkUrl(playlist.coverMedium, 500)
   );
 }
 
@@ -105,7 +113,9 @@ export class ArtworkResolver {
     const existing = this.inFlight.get(track.id);
     if (existing) return existing;
 
-    const fallbackArtwork = track.coverXl ?? getTrackHqUrl(track);
+    const fallbackArtwork =
+      normalizeYtmArtworkUrl(track.coverXl ?? getTrackHqUrl(track), 1200) ??
+      getTrackHqUrl(track);
     const promise = this.fetchUltraFromItunes(track)
       .then((url) => {
         if (url) {

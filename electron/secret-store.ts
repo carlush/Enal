@@ -1,5 +1,5 @@
 /**
- * Безопасное зашифрованное хранилище секретов (deezerArl, hifiApiToken) поверх Electron safeStorage (DPAPI).
+ * Безопасное зашифрованное хранилище секретов (hifiApiToken) поверх Electron safeStorage (DPAPI).
  * Расшифрованные значения никогда не передаются в renderer и не сохраняются в обычный settings.json.
  */
 import { app, safeStorage } from 'electron';
@@ -8,7 +8,6 @@ import path from 'node:path';
 import type { SecretKeyName, SecretStatus } from '../src/core/types';
 
 interface EncryptedSecretsPayload {
-  deezerArl?: string;
   hifiApiToken?: string;
 }
 
@@ -94,9 +93,6 @@ export class SecretStore {
       const { result, shouldReEncrypt } = await this.decryptPayload(rawBuffer);
       const parsed = JSON.parse(result) as Partial<EncryptedSecretsPayload>;
       this.cachedSecrets = {
-        ...(typeof parsed.deezerArl === 'string' && parsed.deezerArl.trim()
-          ? { deezerArl: parsed.deezerArl.trim() }
-          : {}),
         ...(typeof parsed.hifiApiToken === 'string' && parsed.hifiApiToken.trim()
           ? { hifiApiToken: parsed.hifiApiToken.trim() }
           : {})
@@ -116,7 +112,7 @@ export class SecretStore {
 
   private async persistSecrets(payload: EncryptedSecretsPayload): Promise<void> {
     const filePath = this.getSecretsFilePath();
-    const hasAny = Boolean(payload.deezerArl || payload.hifiApiToken);
+    const hasAny = Boolean(payload.hifiApiToken);
 
     if (!hasAny) {
       if (fs.existsSync(filePath)) {
@@ -146,7 +142,6 @@ export class SecretStore {
     ]);
 
     return {
-      hasDeezerArl: Boolean(secrets.deezerArl),
       hasHifiApiToken: Boolean(secrets.hifiApiToken),
       encryptionAvailable
     };

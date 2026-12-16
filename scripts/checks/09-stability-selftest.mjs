@@ -19,8 +19,12 @@ async function loadBundledTs(entryPath) {
             namespace: 'electron-stub'
           }));
           build.onLoad({ filter: /.*/, namespace: 'electron-stub' }, () => ({
-            contents:
-              'export const app = { getPath: () => "." }; export const net = { fetch: async () => { throw new Error("stub"); } };',
+            contents: [
+              'export const app = { getPath: () => ".", getVersion: () => "0.2.0" };',
+              'export const net = { fetch: async () => { throw new Error("stub"); } };',
+              'export const safeStorage = { isEncryptionAvailable: () => false, encryptString: (s) => Buffer.from(s), decryptString: (b) => b.toString() };',
+              'export const session = { defaultSession: { setProxy: async () => {}, closeAllConnections: async () => {} } };'
+            ].join(' '),
             loader: 'js'
           }));
         }
@@ -33,15 +37,17 @@ async function loadBundledTs(entryPath) {
 
 export async function run({ repoRoot }) {
   const innertubeMod = await loadBundledTs(path.join(repoRoot, 'electron', 'innertube-player.ts'));
+  const streamResolverMod = await loadBundledTs(path.join(repoRoot, 'electron', 'stream-resolver.ts'));
   const artworkMod = await loadBundledTs(path.join(repoRoot, 'src', 'core', 'artwork-resolver.ts'));
 
   // 1. Жёсткая дисквалификация часового альбома (3988s) для трека длиной 240s
   const reqMountain = {
-    trackId: 'deezer:999',
+    trackId: 'ytm:test999',
     title: 'The Mountain',
     artist: 'Gorillaz',
     album: 'The Mountain',
-    durationSec: 240
+    durationSec: 240,
+    source: 'youtube'
   };
 
   const hourAlbumScore = innertubeMod.scoreStudioCandidate(
@@ -92,10 +98,11 @@ export async function run({ repoRoot }) {
       isYtmSong: false
     },
     {
-      trackId: 'deezer:888',
+      trackId: 'ytm:test888',
       title: 'when you go',
       artist: 'Blurred Figures',
-      durationSec: 185
+      durationSec: 185,
+      source: 'youtube'
     }
   );
 
@@ -120,23 +127,40 @@ export async function run({ repoRoot }) {
     };
   }
 
-  // 4. Проверка лёгких обложек по умолчанию (500px-85 вместо 1800px-100)
-  const sampleUrl = 'https://e-cdns-images.dzcdn.net/images/cover/abc123/1000x1000-000000-80-0-0.jpg';
-  const defaultHq = artworkMod.upgradeDeezerArtworkUrl(sampleUrl);
-  const xlUrl = artworkMod.upgradeDeezerArtworkUrl(sampleUrl, 1000, 85);
+  // 4. Проверка нормализации YTM обложек (из w60-h60 и s192 в 500px / 1000px без мыла)
+  const sampleGoogleUrl =
+    'https://yt3.googleusercontent.com/abc123=w60-h60-l90-rj';
+  const samplePortraitUrl =
+    'https://lh3.googleusercontent.com/xyz789=w60-h60-p-l90-rj';
+  const samplePlaylistUrl =
+    'https://yt3.ggpht.com/pl456=s192';
+
+  const defaultHq = artworkMod.normalizeYtmArtworkUrl(sampleGoogleUrl);
+  const portraitXl = artworkMod.normalizeYtmArtworkUrl(samplePortraitUrl, 1000);
+  const plHq = artworkMod.normalizeYtmArtworkUrl(samplePlaylistUrl, 500);
+
   if (
-    !defaultHq?.includes('500x500-000000-85-0-0.jpg') ||
-    !xlUrl?.includes('1000x1000-000000-85-0-0.jpg')
+    defaultHq !== 'https://yt3.googleusercontent.com/abc123=w500-h500-l90-rj' ||
+    portraitXl !== 'https://lh3.googleusercontent.com/xyz789=w1000-h1000-p-l90-rj' ||
+    plHq !== 'https://yt3.ggpht.com/pl456=s500'
   ) {
     return {
       status: 'FAIL',
-      summary: 'upgradeDeezerArtworkUrl использует неверные размеры по умолчанию',
-      details: [`defaultHq=${defaultHq}`, `xlUrl=${xlUrl}`]
+      summary: 'normalizeYtmArtworkUrl неверно нормализует размеры обложек YTM',
+      details: [`defaultHq=${defaultHq}`, `portraitXl=${portraitXl}`, `plHq=${plHq}`]
+    };
+  }
+
+  // 5. Проверка инициализации ElectronStreamResolver
+  if (typeof streamResolverMod.ElectronStreamResolver !== 'function') {
+    return {
+      status: 'FAIL',
+      summary: 'ElectronStreamResolver не экспортирован из electron/stream-resolver.ts'
     };
   }
 
   return {
     status: 'PASS',
-    summary: `duration gate (${hourAlbumScore}), studio/indie (${studioScore}/${indieScore}) и 500px/1000px обложки в норме`
+    summary: `duration gate (${hourAlbumScore}), studio/indie (${studioScore}/${indieScore}) и YTM 500px/1000px обложки в норме`
   };
 }

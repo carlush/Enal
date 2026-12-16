@@ -1,6 +1,6 @@
-# Enal (`com.enal.music`) — v0.1.1 (Core & Playback)
+# Enal (`com.enal.music`) — v0.2.0 (1-to-1 YouTube Music & Open-Source Architecture)
 
-**Enal** — кроссплатформенный музыкальный плеер с модульной архитектурой провайдеров, плагинов и отдельными слоями интерфейса для ПК и будущей мобильной версии. Работает полностью бесплатно (`0₽`, без API-ключей Spotify): метаданные, чарты, жанры и рекомендации строятся на **Deezer API**, обложки высокого разрешения (до **3K–4K**) подгружаются из Deezer CDN (`1800px`) и **Apple iTunes Search API**, а чистый аудиопоток извлекается движком **yt-dlp** с каскадным фолбэком **YouTube Music → SoundCloud**.
+**Enal** — быстрый кроссплатформенный open-source музыкальный плеер без подписок, проприетарных ограничений и DRM-обхода. Каталог (Главная, Поиск, артисты, альбомы, жанры, радио) и воспроизведение работают **1-в-1 через YouTube Music Innertube (`WEB_REMIX` + прямой `/player` по точному `videoId`)** поверх `electron.net.fetch`, обложки высокого разрешения подгружаются с нормализацией `500px / 1200px` и ленивым 3K-апгрейдом из **Apple iTunes Search API** в Cinema Mode, а пользовательский `Custom Hi-Fi API` подключается в настройках как чистый опциональный провайдер без зашитых доменов и ключей.
 
 ---
 
@@ -12,22 +12,27 @@ Enal/
 │   ├── main.ts                  # Окно, IPC-мост (без CORS), глобальные медиа-клавиши, shell.openExternal
 │   ├── preload.ts               # Типизированный contextBridge -> window.enalNative
 │   ├── net-fetch.ts             # Обёртка electron.net.fetch (системный прокси + unwrap error.cause)
-│   ├── proxy-manager.ts         # Настройки прокси (system / direct / custom) + cookies + звук
-│   ├── ytdlp-engine.ts          # Автозагрузка yt-dlp, поиск чистого аудио (Opus/AAC), LRU-кэш 500 МБ
-│   └── stream-proxy.ts          # 2-ступенчатый HTTP 206 прокси (стрим net.fetch -> дисковый кэш)
+│   ├── proxy-manager.ts         # Настройки прокси (system / direct / custom), качества и DSP
+│   ├── secret-store.ts          # Шифрованное хранилище секретов (hifiApiToken) через safeStorage (DPAPI)
+│   ├── innertube-player.ts      # Прямой 1-в-1 резолвер YouTube Music Innertube /player по videoId
+│   ├── hifi-api-stream.ts       # Чистый провайдер пользовательского Custom Hi-Fi API (BTS / прямой поток)
+│   ├── stream-resolver.ts       # Единый Electron-резолвер потоков (Innertube 1:1 + Custom Hi-Fi + диагностика)
+│   └── stream-proxy.ts          # Локальный HTTP 206 Range-прокси аудиопотоков поверх electron.net.fetch
 ├── src/
 │   ├── core/                    # Платформонезависимое ядро (ПК, Android и плагины)
-│   │   ├── types.ts             # Track/Album с 3-уровневым artwork (thumb / hq / ultra), PlatformBridge
+│   │   ├── types.ts             # Track (с videoId и canonicalId), Album, Artist, PlatformBridge
 │   │   ├── providers.ts         # MetadataProvider, AudioStreamProvider, DspPlugin, IntegrationPlugin
 │   │   ├── plugin-registry.ts   # Реестр PluginManifest + PluginRegistry
 │   │   ├── stream-resolver.ts   # Водопад аудиопровайдеров + кэш в памяти и localStorage
-│   │   ├── artwork-resolver.ts  # 1800px апгрейд Deezer CDN + ленивый 3K iTunes API для плеера
-│   │   ├── recommendations.ts   # Профиль вкуса в localStorage + генератор миксов и похожих артистов
+│   │   ├── artwork-resolver.ts  # Нормализация YTM обложек (500px/1200px) + ленивый 3K iTunes API для плеера
+│   │   ├── discography.ts       # Классификация релизов и склейка изданий дискографии
+│   │   ├── search-ranking.ts    # Ранжирование и выбор карточки «Лучший результат» (Top Result)
+│   │   ├── recommendations.ts   # Профиль вкуса в localStorage + кэш Главной + генератор миксов
 │   │   └── platform.ts          # Изоляция платформенного моста
 │   ├── providers/               # Встроенные провайдеры и плагины
-│   │   ├── deezer/              # DeezerMetadataProvider (поиск, чарты, жанры, похожие, радио)
-│   │   ├── youtube-music/       # YouTubeMusicStreamProvider (приоритет 100, yt-dlp)
-│   │   ├── soundcloud/          # SoundCloudStreamProvider (фолбэк, приоритет 50, yt-dlp)
+│   │   ├── youtube-music/       # YouTubeMusicMetadataProvider (WEB_REMIX) + YouTubeMusicStreamProvider (1:1)
+│   │   ├── hifi/                # CustomHiFiStreamProvider (пользовательский Hi-Fi API)
+│   │   ├── musicbrainz/         # MusicBrainzEnricher (оригинальные годы и типы релизов)
 │   │   ├── desktop-bridge.ts    # Реализация PlatformBridge для Electron / Web
 │   │   └── bootstrap.ts         # Инициализация PluginRegistry, StreamResolver, Artwork, Recommendations
 │   ├── config/
@@ -37,18 +42,18 @@ Enal/
 │       ├── shared/              # Атомарные компоненты (TrackRow, EnalLogo, Toasts, DonationsModal)
 │       ├── desktop/             # Десктопная оболочка (DesktopLayout, Sidebar, TopBar, CinemaMode, views)
 │       └── App.tsx              # Переключатель платформенного интерфейса (ПК / будущий src/ui/mobile)
-└── scripts/                     # Сборка Electron (esbuild) и dev-оркестратор
+└── scripts/                     # Сборка Electron (esbuild), генератор CODEMAP.md и модульные проверки
 ```
 
 ---
 
-## Стек и ключевые возможности v0.1.1
+## Стек и ключевые возможности v0.2.0
 
 - **Frontend:** Vite + React 19 + TypeScript + Tailwind CSS v4 + `hls.js` + Lucide Icons
-- **Desktop & Audio Engine:** Electron 45 (`net.fetch`) + `yt-dlp` (автоматическая загрузка из официального GitHub Releases при отсутствии в `PATH`, строго чистый аудиопоток `bestaudio[acodec^=opus]/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio`, двухступенчатый прокси с LRU-кэшем 500 МБ на диске).
-- **Обложки и Cinema Mode:** 3 уровня (`thumb` 250–500px, `hq` 1800px Deezer CDN, `ultra` 3K Apple iTunes API) и полноэкранный режим «Сейчас играет».
-- **Главная витрина и рекомендации:** приветствие по времени суток, быстрый доступ 2×3, персональные миксы («Микс дня», «Похоже на …», «Свежие открытия»), трендовые плейлисты, альбомы и похожие артисты.
-- **Звук и сеть:** режимы прокси (`system` / `direct` / `custom`), `--cookies-from-browser`, пресеты Web Audio DSP (`Прямой тракт`, `Чёткий Hi-Fi`, `Бас`, `Вокал`), диагностика Deezer / YouTube / SoundCloud.
+- **Пайплайн 1-в-1 YouTube Music:** Единый каталог `YouTubeMusicMetadataProvider` (`WEB_REMIX`) возвращает нативные объекты с точным `videoId` и `browseId`. При воспроизведении `ElectronStreamResolver` отправляет `videoId` напрямую в Innertube `/player` без текстового поиска, угадывания и внешних бинарников (`yt-dlp`).
+- **Обложки и Cinema Mode:** Нормализация Google/YTM CDN (`=w500-h500` по умолчанию вместо размытых `w60-h60`), 1200px обложки в шапках и ленивый 3K-апгрейд через Apple iTunes Search API в полноэкранном режиме «Сейчас играет».
+- **Главная витрина и дискография:** Кэширование Главной, персональные миксы и радио артиста (`/next`), фильтрация аномальной длительности/битых треков, склейка Deluxe/Remaster изданий и обогащение дат через MusicBrainz.
+- **Чистый Open Source и Custom Hi-Fi API:** Полное отсутствие DRM-обхода, зашитых ключей и внешних бинарников; опциональный пользовательский Hi-Fi инстанс с токеном в `electron.safeStorage` (DPAPI) и сеть строго через `electron.net.fetch`.
 
 ---
 
@@ -63,6 +68,9 @@ npm run dev
 
 # Проверка типов TypeScript (src + electron)
 npm run typecheck
+
+# Модульная проверка архитектуры, изоляции слоёв, CODEMAP и selftests
+npm run verify
 
 # Production-сборка фронтенда и Electron
 npm run build
@@ -91,17 +99,17 @@ npm run dist:win
 
 ## Дорожная карта (Roadmap v0.1.0 – v1.0.0)
 
-- **v0.1.1 — Audio Engine, 4K Artwork & UI Polish (текущий релиз):**
-  - Движок `yt-dlp` с автозагрузкой, чистыми аудиокодеками (Opus/AAC) и 2-ступенчатым прокси с дисковым LRU-кэшем 500 МБ
-  - Все сетевые запросы через `electron.net.fetch`, настройки прокси/cookies/DSP и диагностика
-  - 3-уровневые обложки (до 3K), полноэкранный Cinema Mode, обновлённая Главная с персональными миксами и «Обзор»
-  - Архитектурное разделение `src/ui/shared/` и `src/ui/desktop/`
-- **v0.1.0 — Core & Playback (базовый релиз):**
-  - Базовое ядро `src/core` (`PluginRegistry`, `StreamResolver`), клиент Electron, очереди, горячие клавиши и окно донатов
-- **v0.2.0 — Library & Lyrics:**
-  - Экспорт/импорт медиатеки, перестановка очереди перетаскиванием, синхронизированные тексты песен (`LyricsProvider`)
-- **v0.3.0 — Mobile UI & Advanced DSP:**
-  - Тач-интерфейс `src/ui/mobile/` поверх общего ядра и расширенный параметрический эквалайзер
+- **v0.2.0 — 1-to-1 YouTube Music Pipeline & Open-Source Cleanup (текущий релиз):**
+  - Полная замена каталога на нативный `YouTubeMusicMetadataProvider` (`WEB_REMIX`) с точными `videoId` и `browseId`
+  - Прямой 1-в-1 резолв аудиопотока через Innertube `/player` без текстового угадывания и без `yt-dlp`
+  - Юридическая зачистка репозитория (удалены DRM-декрипт, закрытые сервисы и сторонние бинарники), сохранён чистый `Custom Hi-Fi API`
+  - Нормализованные YTM-обложки (`500px / 1200px`), кэширование Главной и фильтрация аномальной длительности
+- **v0.1.5 — Stability, Artwork & Discography:**
+  - Кэширование Главной, быстрые 500px обложки, ленивый 3K Cinema Mode, MusicBrainz-даты и склейка изданий
+- **v0.1.0 – v0.1.4 — Core, Playback & Modular Verification:**
+  - Базовое ядро `src/core` (`PluginRegistry`, `StreamResolver`), Electron-оболочка, очереди и модульный раннер `npm run verify`
+- **v0.3.0 — Mobile UI, Library Export & Lyrics:**
+  - Тач-интерфейс `src/ui/mobile/` поверх общего ядра, экспорт/импорт медиатеки, drag-and-drop очереди и синхронизированные тексты (`LyricsProvider`)
 - **v0.4.0 — Third-Party Plugins & Offline Mode:**
   - Загрузка внешних JS/JSON-плагинов и тем оформления, управляемое офлайн-хранилище треков
 - **v0.5.0 – v0.9.0 — Android (Capacitor / Native Audio Bridge) & Sync:**

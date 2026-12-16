@@ -1,18 +1,19 @@
 /**
  * Провайдер пользовательского Hi-Fi API (инстанс задаётся пользователем в настройках, без захардкоженных доменов).
- * Поддерживает поиск по ISRC (с ленивым добором ISRC из Deezer /track/{id}) и оба формата ответов: BTS-манифест или прямой аудиопоток.
+ * Чистый пользовательский провайдер без DRM-обхода: поддерживает поиск по ISRC или названию и оба формата ответов (BTS-манифест или прямой поток).
  */
+import { app } from 'electron';
 import type {
   AudioQualityMode,
   ServiceCheckResult,
-  YtDlpResolveRequest,
-  YtDlpResolveResponse
+  StreamResolveRequest,
+  StreamResolveResponse
 } from '../src/core/types';
 import { normalizeText, stripParentheticals, tokenOverlap } from './innertube-player';
 import { electronFetch, formatNetworkError } from './net-fetch';
 import { loadAppSettings } from './proxy-manager';
 import { secretStore } from './secret-store';
-import type { StreamRegistrationPayload } from './ytdlp-engine';
+import type { StreamRegistrationPayload } from './stream-proxy';
 
 interface CustomTrackCandidate {
   id: string;
@@ -44,7 +45,7 @@ function sanitizeBaseUrl(rawUrl: string): string {
 function buildAuthHeaders(token: string | null): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: 'application/json, audio/*',
-    'User-Agent': 'Enal/0.1.3 (Desktop)'
+    'User-Agent': `Enal/${app.getVersion()} (Desktop)`
   };
   if (token) {
     headers.Authorization = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
@@ -53,34 +54,6 @@ function buildAuthHeaders(token: string | null): Record<string, string> {
 }
 
 export class CustomHiFiStreamEngine {
-  private readonly isrcCache = new Map<string, string | null>();
-
-  async lookupDeezerIsrc(trackId: string): Promise<string | undefined> {
-    const cleaned = trackId.startsWith('deezer:') ? trackId.slice(7) : trackId;
-    if (!/^\d+$/.test(cleaned)) return undefined;
-
-    if (this.isrcCache.has(cleaned)) {
-      return this.isrcCache.get(cleaned) ?? undefined;
-    }
-
-    try {
-      const res = await electronFetch(`https://api.deezer.com/track/${cleaned}`, {
-        method: 'GET',
-        headers: { Accept: 'application/json', 'User-Agent': 'Enal/0.1.3 (Desktop)' }
-      });
-      if (!res.ok) {
-        this.isrcCache.set(cleaned, null);
-        return undefined;
-      }
-      const data = (await res.json()) as { isrc?: string };
-      const isrc = typeof data.isrc === 'string' && data.isrc.trim() ? data.isrc.trim().toUpperCase() : null;
-      this.isrcCache.set(cleaned, isrc);
-      return isrc ?? undefined;
-    } catch {
-      return undefined;
-    }
-  }
-
   private extractCandidatesFromPayload(payload: unknown): CustomTrackCandidate[] {
     if (!payload || typeof payload !== 'object') return [];
     const obj = payload as Record<string, unknown>;
@@ -140,7 +113,7 @@ export class CustomHiFiStreamEngine {
 
   private pickBestCandidate(
     candidates: CustomTrackCandidate[],
-    req: YtDlpResolveRequest,
+    req: StreamResolveRequest,
     targetIsrc?: string
   ): CustomTrackCandidate | null {
     if (candidates.length === 0) return null;
@@ -187,7 +160,6 @@ export class CustomHiFiStreamEngine {
     query: string,
     headers: Record<string, string>
   ): Promise<{ candidates: CustomTrackCandidate[]; mode: 'classic' | 'direct' }> {
-    // Пробуем классический hifi-api (/search/?s=), затем прямой (/search/tracks?q=)
     const endpoints: Array<{ url: string; mode: 'classic' | 'direct' }> = [
       { url: `${baseUrl}/search/?s=${encodeURIComponent(query)}`, mode: 'classic' },
       { url: `${baseUrl}/search/tracks?q=${encodeURIComponent(query)}`, mode: 'direct' }
@@ -223,18 +195,17 @@ export class CustomHiFiStreamEngine {
   }
 
   async resolveStream(params: {
-    req: YtDlpResolveRequest;
+    req: StreamResolveRequest;
     quality: AudioQualityMode;
     registerStream: (payload: StreamRegistrationPayload) => string;
-  }): Promise<YtDlpResolveResponse> {
+  }): Promise<StreamResolveResponse> {
     const startedAt = Date.now();
     const settings = loadAppSettings();
     const baseUrl = sanitizeBaseUrl(settings.hifiApiUrl);
     const token = await secretStore.getSecret('hifiApiToken');
     const headers = buildAuthHeaders(token);
 
-    // Если ISRC не пришёл в списке/плейлисте Deezer — подтягиваем из Deezer /track/{id} с кэшированием
-    const targetIsrc = params.req.isrc || (await this.lookupDeezerIsrc(params.req.trackId));
+    const targetIsrc = params.req.isrc?.trim().toUpperCase() || undefined;
     const searchStart = Date.now();
     const cleanQuery = `${stripParentheticals(params.req.artist)} ${stripParentheticals(params.req.title)}`.trim();
 
@@ -260,7 +231,6 @@ export class CustomHiFiStreamEngine {
     const resolveStart = Date.now();
     const qualityParam = params.quality === 'lossless' ? 'LOSSLESS' : 'HIGH';
 
-    // Вариант А: /track/?id={id}&quality=... (классический hifi-api с base64 BTS или прямым потоком audio/*)
     const candidateTrackUrls = [
       matched.directUrl,
       `${baseUrl}/track/?id=${encodeURIComponent(matched.id)}&quality=${qualityParam}`,
@@ -375,7 +345,6 @@ export class CustomHiFiStreamEngine {
       throw new Error(lastErr);
     }
 
-    // Проверка CDN Range (bytes=0-1023)
     const rangeCtrl = new AbortController();
     const rangeTimer = setTimeout(() => rangeCtrl.abort(), 5000);
     try {
@@ -399,7 +368,7 @@ export class CustomHiFiStreamEngine {
     }
 
     const proxyHeaders: Record<string, string> = {
-      'User-Agent': 'Enal/0.1.3 (Desktop)'
+      'User-Agent': `Enal/${app.getVersion()} (Desktop)`
     };
     if (token && streamUrl.startsWith(baseUrl)) {
       proxyHeaders.Authorization = headers.Authorization;
@@ -412,7 +381,6 @@ export class CustomHiFiStreamEngine {
       httpHeaders: proxyHeaders,
       mimeType,
       ext: lossless ? 'flac' : 'm4a',
-      formatSelector: qualityParam,
       isHls: false
     });
 

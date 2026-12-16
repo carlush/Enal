@@ -1,7 +1,6 @@
 import type {
   AppSettings,
   DiagnosticsReport,
-  EngineStatus,
   HiFiConnectionTestReport,
   HttpRequestOptions,
   HttpResponse,
@@ -9,8 +8,8 @@ import type {
   PlatformBridge,
   SecretKeyName,
   SecretStatus,
-  YtDlpResolveRequest,
-  YtDlpResolveResponse
+  StreamResolveRequest,
+  StreamResolveResponse
 } from '@core';
 
 declare global {
@@ -18,22 +17,18 @@ declare global {
     enalNative?: {
       platform: 'desktop';
       httpRequest<T = unknown>(url: string, options?: HttpRequestOptions): Promise<HttpResponse<T>>;
-      resolveAudioWithEngine(req: YtDlpResolveRequest): Promise<YtDlpResolveResponse>;
+      resolveAudioWithEngine(req: StreamResolveRequest): Promise<StreamResolveResponse>;
       getSettings(): Promise<AppSettings>;
       saveSettings(settings: AppSettings): Promise<AppSettings>;
       getSecretStatus(): Promise<SecretStatus>;
       setSecret(key: SecretKeyName, value: string): Promise<SecretStatus>;
       clearSecret(key: SecretKeyName): Promise<SecretStatus>;
       testHiFiConnections(params?: {
-        deezerArl?: string;
         hifiApiUrl?: string;
         hifiApiToken?: string;
       }): Promise<HiFiConnectionTestReport>;
-      getEngineStatus(): Promise<EngineStatus>;
-      updateAudioEngine(): Promise<EngineStatus>;
-      clearAudioDiskCache(): Promise<EngineStatus>;
+      clearAudioCache(): Promise<void>;
       runDiagnostics(): Promise<DiagnosticsReport>;
-      onEngineStatus(callback: (status: EngineStatus) => void): () => void;
       openExternal(url: string): Promise<void>;
       getAppVersion(): Promise<string>;
       onMediaKey(callback: (action: MediaKeyAction) => void): () => void;
@@ -79,14 +74,8 @@ export function createDesktopOrWebBridge(): PlatformBridge {
         native.testHiFiConnections(params).catch((e) => {
           throw cleanIpcError(e);
         }),
-      getEngineStatus: () => native.getEngineStatus(),
-      updateAudioEngine: () =>
-        native.updateAudioEngine().catch((e) => {
-          throw cleanIpcError(e);
-        }),
-      clearAudioDiskCache: () => native.clearAudioDiskCache(),
+      clearAudioCache: () => native.clearAudioCache(),
       runDiagnostics: () => native.runDiagnostics(),
-      onEngineStatus: (handler) => native.onEngineStatus(handler),
       openExternal: (url) => native.openExternal(url),
       getAppVersion: () => native.getAppVersion(),
       onMediaKey: (handler) => native.onMediaKey(handler)
@@ -108,7 +97,7 @@ export function createDesktopOrWebBridge(): PlatformBridge {
       window.open(url, '_blank', 'noopener,noreferrer');
     },
     async getAppVersion(): Promise<string> {
-      return '0.1.5';
+      return '0.2.0';
     }
   };
 }

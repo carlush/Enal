@@ -209,7 +209,7 @@ export const SearchView: React.FC = () => {
         {loading && (
           <div className="flex items-center gap-2 text-xs text-[#10e8a0]">
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            Поиск в Deezer...
+            Поиск в YouTube Music...
           </div>
         )}
       </div>
@@ -225,7 +225,7 @@ export const SearchView: React.FC = () => {
           <Disc3 className="w-10 h-10 text-zinc-600 mx-auto mb-3" />
           <div className="text-base font-semibold text-white">Ничего не найдено</div>
           <p className="text-xs text-zinc-400 mt-1">
-            По запросу «{trimmed}» в Deezer ничего не найдено. Проверьте написание.
+            По запросу «{trimmed}» в YouTube Music ничего не найдено. Проверьте написание.
           </p>
         </div>
       )}

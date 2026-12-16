@@ -8,18 +8,14 @@ import {
   type DspPlugin,
   type IntegrationPlugin
 } from '@core';
-import { DeezerMetadataProvider } from './deezer/DeezerMetadataProvider';
-import { DeezerStreamProvider } from './deezer/DeezerStreamProvider';
 import { createDesktopOrWebBridge } from './desktop-bridge';
 import { CustomHiFiStreamProvider } from './hifi/CustomHiFiStreamProvider';
 import { MusicBrainzEnricher } from './musicbrainz/MusicBrainzEnricher';
-import { SoundCloudStreamProvider } from './soundcloud/SoundCloudStreamProvider';
+import { YouTubeMusicMetadataProvider } from './youtube-music/YouTubeMusicMetadataProvider';
 import { YouTubeMusicStreamProvider } from './youtube-music/YouTubeMusicStreamProvider';
 
 export interface HiFiRuntimeCapabilities {
   audioQuality: AudioQualityMode;
-  enableDeezerHifi: boolean;
-  hasDeezerArl: boolean;
   enableCustomHifi: boolean;
   hifiApiUrl: string;
 }
@@ -38,7 +34,7 @@ const builtinWebAudioDsp: DspPlugin = {
   manifest: {
     id: 'com.enal.dsp.webaudio',
     name: 'Enal Hi-Fi DSP & EQ',
-    version: '0.1.1',
+    version: '0.2.0',
     description:
       'Встроенный 3-полосный Web Audio процессор с режимами: Прямой тракт, Чёткий Hi-Fi, Бас и Вокал.',
     author: 'Enal Core',
@@ -59,7 +55,7 @@ const builtinArtworkAndMediaIntegration: IntegrationPlugin = {
   manifest: {
     id: 'com.enal.integration.artwork-media',
     name: 'iTunes 4K Art & MediaSession',
-    version: '0.1.1',
+    version: '0.2.0',
     description:
       'Ленивый поиск обложек до 3K–4K через Apple iTunes Search API и интеграция с системным оверлеем Windows MediaSession.',
     author: 'Enal Core',
@@ -73,8 +69,6 @@ const builtinArtworkAndMediaIntegration: IntegrationPlugin = {
 let singletonRuntime: EnalRuntime | null = null;
 const runtimeHiFiState: HiFiRuntimeCapabilities = {
   audioQuality: 'lossless',
-  enableDeezerHifi: true,
-  hasDeezerArl: false,
   enableCustomHifi: true,
   hifiApiUrl: ''
 };
@@ -85,14 +79,7 @@ export function getEnalRuntime(): EnalRuntime {
   setPlatformBridge(createDesktopOrWebBridge());
 
   const registry = new PluginRegistry();
-  registry.registerMetadataProvider(new DeezerMetadataProvider(), { enabled: true });
-  registry.registerAudioStreamProvider(
-    new DeezerStreamProvider(() => ({
-      enabled: runtimeHiFiState.enableDeezerHifi,
-      hasDeezerArl: runtimeHiFiState.hasDeezerArl
-    })),
-    { enabled: true }
-  );
+  registry.registerMetadataProvider(new YouTubeMusicMetadataProvider(), { enabled: true });
   registry.registerAudioStreamProvider(
     new CustomHiFiStreamProvider(() => ({
       enabled: runtimeHiFiState.enableCustomHifi,
@@ -101,7 +88,6 @@ export function getEnalRuntime(): EnalRuntime {
     { enabled: true }
   );
   registry.registerAudioStreamProvider(new YouTubeMusicStreamProvider(), { enabled: true });
-  registry.registerAudioStreamProvider(new SoundCloudStreamProvider(), { enabled: true });
   registry.registerDspPlugin(builtinWebAudioDsp, { enabled: true });
   registry.registerIntegrationPlugin(builtinArtworkAndMediaIntegration, { enabled: true });
 

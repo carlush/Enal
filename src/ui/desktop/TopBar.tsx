@@ -1,7 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { ChevronLeft, ChevronRight, Loader2, Radio, Search, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Radio, Search, X } from 'lucide-react';
 import { useNavigation } from '../context/NavigationContext';
-import { useSettings } from '../context/SettingsContext';
 
 export const TopBar: React.FC = () => {
   const {
@@ -15,7 +14,6 @@ export const TopBar: React.FC = () => {
     canGoForward
   } = useNavigation();
 
-  const { engineStatus } = useSettings();
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -106,24 +104,17 @@ export const TopBar: React.FC = () => {
         </div>
       </div>
 
-      {/* Индикатор правого верхнего угла (всегда остаётся в шапке поверх области контента) */}
+      {/* Индикатор правого верхнего угла */}
       <div data-testid="topbar-status" className="shrink-0 flex items-center gap-2">
-        {engineStatus.downloading ? (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#10e8a0]/15 border border-[#10e8a0]/30 text-[11px] text-[#10e8a0] font-medium">
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            <span>{engineStatus.statusText ?? 'Подготовка аудиодвижка...'}</span>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => navigate({ view: 'plugins' })}
-            title="Открыть реестр провайдеров и плагинов"
-            className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.07] text-[11px] text-zinc-300 transition-colors cursor-pointer"
-          >
-            <Radio className="w-3.5 h-3.5 text-[#10e8a0]" />
-            <span className="whitespace-nowrap">Deezer · yt-dlp</span>
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => navigate({ view: 'plugins' })}
+          title="Открыть реестр провайдеров и плагинов"
+          className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.07] text-[11px] text-zinc-300 transition-colors cursor-pointer"
+        >
+          <Radio className="w-3.5 h-3.5 text-[#10e8a0]" />
+          <span className="whitespace-nowrap">YouTube Music · 1:1</span>
+        </button>
       </div>
     </header>
   );

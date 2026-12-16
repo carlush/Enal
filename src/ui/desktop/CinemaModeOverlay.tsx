@@ -120,7 +120,7 @@ export const CinemaModeOverlay: React.FC = () => {
                 3K Ultra
               </>
             ) : (
-              'HQ 1800px'
+              'HQ Обложка'
             )}
           </div>
         </div>

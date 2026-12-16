@@ -2,6 +2,7 @@ import React from 'react';
 import { Copy, ExternalLink, Heart, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { DONATION_CONFIG } from '@config/donations';
 import { getPlatformBridge } from '@core';
+import { useSettings } from '../context/SettingsContext';
 import { useToast } from '../context/ToastContext';
 
 interface DonationsModalProps {
@@ -11,6 +12,7 @@ interface DonationsModalProps {
 
 export const DonationsModal: React.FC<DonationsModalProps> = ({ open, onClose }) => {
   const { pushToast } = useToast();
+  const { appVersion } = useSettings();
 
   if (!open) return null;
 
@@ -66,7 +68,7 @@ export const DonationsModal: React.FC<DonationsModalProps> = ({ open, onClose })
                   <h2 className="text-lg font-bold text-white">Поддержать Enal</h2>
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#10e8a0]/15 text-[#10e8a0] border border-[#10e8a0]/25">
                     <Sparkles className="w-2.5 h-2.5" />
-                    v0.1.1
+                    v{appVersion}
                   </span>
                 </div>
                 <p className="text-xs text-zinc-400 mt-0.5">{DONATION_CONFIG.tagline}</p>

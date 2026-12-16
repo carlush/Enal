@@ -96,8 +96,8 @@ export const QueueDrawer: React.FC = () => {
                       <div className="mt-1 inline-flex items-center gap-1.5 text-[10px] text-zinc-400 truncate max-w-full">
                         <span
                           className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                            currentStream.providerId === 'com.enal.provider.soundcloud'
-                              ? 'bg-orange-400'
+                            currentStream.engine === 'custom-hifi'
+                              ? 'bg-[#06b6d4]'
                               : 'bg-[#10e8a0]'
                           }`}
                         />

@@ -8,22 +8,22 @@ import type {
   HttpResponse,
   MediaKeyAction,
   SecretKeyName,
-  YtDlpResolveRequest
+  StreamResolveRequest
 } from '../src/core/types';
-import { deezerHiFiEngine } from './deezer-stream';
 import { customHiFiEngine } from './hifi-api-stream';
 import { electronFetch, formatNetworkError } from './net-fetch';
 import { applyAppSettings, loadAppSettings } from './proxy-manager';
 import { secretStore } from './secret-store';
 import { LocalAudioStreamProxy } from './stream-proxy';
-import { YtDlpEngine } from './ytdlp-engine';
+import { ElectronStreamResolver } from './stream-resolver';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(__dirname, '..');
 
 let mainWindow: BrowserWindow | null = null;
-const ytdlpEngine = new YtDlpEngine();
-const streamProxy = new LocalAudioStreamProxy(ytdlpEngine);
+const streamProxy = new LocalAudioStreamProxy();
+const streamResolver = new ElectronStreamResolver();
+streamResolver.setStreamProxyRegistrar((payload) => streamProxy.registerStream(payload));
 
 function resolveIconPath(): string | undefined {
   const candidate = path.join(APP_ROOT, 'resources', 'icon.png');
@@ -80,9 +80,9 @@ function setupMediaCorsBypass(): void {
     {
       urls: [
         '*://*.googlevideo.com/*',
-        '*://*.dzcdn.net/*',
-        '*://*.sndcdn.com/*',
-        '*://*.soundcloud.cloud/*',
+        '*://*.ytimg.com/*',
+        '*://*.googleusercontent.com/*',
+        '*://*.ggpht.com/*',
         '*://*.mzstatic.com/*'
       ]
     },
@@ -96,12 +96,6 @@ function setupMediaCorsBypass(): void {
 }
 
 function registerIpcHandlers(): void {
-  ytdlpEngine.onStatus((status) => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('enal:engine-status', status);
-    }
-  });
-
   ipcMain.handle(
     'enal:http-request',
     async (_event, rawUrl: string, options?: HttpRequestOptions): Promise<HttpResponse> => {
@@ -158,8 +152,8 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('enal:ytdlp-resolve', async (_event, req: YtDlpResolveRequest) => {
-    return ytdlpEngine.resolveStream(req);
+  ipcMain.handle('enal:stream-resolve', async (_event, req: StreamResolveRequest) => {
+    return streamResolver.resolveStream(req);
   });
 
   ipcMain.handle('enal:get-settings', () => {
@@ -174,7 +168,6 @@ function registerIpcHandlers(): void {
       prev.proxy.customUrl !== applied.proxy.customUrl ||
       prev.audioQuality !== applied.audioQuality ||
       prev.hifiApiUrl !== applied.hifiApiUrl ||
-      prev.enableDeezerHifi !== applied.enableDeezerHifi ||
       prev.enableCustomHifi !== applied.enableCustomHifi
     ) {
       streamProxy.clearMemoryEntries();
@@ -189,60 +182,43 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     'enal:secret-set',
     async (_event, key: SecretKeyName, value: string) => {
-      if (key !== 'deezerArl' && key !== 'hifiApiToken') {
+      if (key !== 'hifiApiToken') {
         throw new Error(`Неизвестный ключ секрета: ${String(key)}`);
       }
       const nextStatus = await secretStore.setSecret(key, value);
-      if (key === 'deezerArl') {
-        deezerHiFiEngine.invalidateSession();
-      }
       streamProxy.clearMemoryEntries();
       return nextStatus;
     }
   );
 
   ipcMain.handle('enal:secret-clear', async (_event, key: SecretKeyName) => {
-    if (key !== 'deezerArl' && key !== 'hifiApiToken') {
+    if (key !== 'hifiApiToken') {
       throw new Error(`Неизвестный ключ секрета: ${String(key)}`);
     }
     const nextStatus = await secretStore.clearSecret(key);
-    if (key === 'deezerArl') {
-      deezerHiFiEngine.invalidateSession();
-    }
     streamProxy.clearMemoryEntries();
     return nextStatus;
   });
 
   ipcMain.handle(
     'enal:test-hifi',
-    async (
-      _event,
-      params?: { deezerArl?: string; hifiApiUrl?: string; hifiApiToken?: string }
-    ) => {
-      const [deezer, customHifi] = await Promise.all([
-        deezerHiFiEngine.testConnection(params?.deezerArl),
-        customHiFiEngine.testConnection(params?.hifiApiUrl, params?.hifiApiToken)
-      ]);
-      return { deezer, customHifi };
+    async (_event, params?: { hifiApiUrl?: string; hifiApiToken?: string }) => {
+      const customHifi = await customHiFiEngine.testConnection(
+        params?.hifiApiUrl,
+        params?.hifiApiToken
+      );
+      return { customHifi };
     }
   );
 
-  ipcMain.handle('enal:engine-status-get', async () => {
-    return ytdlpEngine.getStatus();
-  });
-
-  ipcMain.handle('enal:engine-update', async () => {
-    return ytdlpEngine.updateBinary();
-  });
-
   ipcMain.handle('enal:audio-cache-clear', () => {
     streamProxy.clearMemoryEntries();
-    return ytdlpEngine.clearDiskCache();
+    streamResolver.clearCaches();
   });
 
   ipcMain.handle('enal:run-diagnostics', async () => {
     const settings = loadAppSettings();
-    return ytdlpEngine.runDiagnostics(settings);
+    return streamResolver.runDiagnostics(settings);
   });
 
   ipcMain.handle('enal:open-external', async (_event, rawUrl: string) => {
@@ -302,11 +278,6 @@ if (!gotSingleInstanceLock) {
     registerIpcHandlers();
     createWindow();
     registerMediaShortcuts();
-
-    // Фоновая подготовка yt-dlp при старте, чтобы первый трек включался быстрее
-    void ytdlpEngine.ensureBinary().catch((err) => {
-      console.warn('[enal] Deferred yt-dlp check failed:', formatNetworkError(err));
-    });
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {

@@ -3,7 +3,6 @@ import {
   getPlatformBridge,
   type AppSettings,
   type DspPresetId,
-  type EngineStatus,
   type HiFiConnectionTestReport,
   type SecretKeyName,
   type SecretStatus
@@ -12,44 +11,31 @@ import { getEnalRuntime } from '@providers/bootstrap';
 
 const DEFAULT_SETTINGS: AppSettings = {
   proxy: { mode: 'system', customUrl: '' },
-  browserCookies: 'off',
   audioQuality: 'lossless',
   dspPreset: 'direct',
   hifiApiUrl: '',
-  enableDeezerHifi: true,
   enableCustomHifi: true
 };
 
 const DEFAULT_SECRET_STATUS: SecretStatus = {
-  hasDeezerArl: false,
   hasHifiApiToken: false,
   encryptionAvailable: false
-};
-
-const DEFAULT_ENGINE_STATUS: EngineStatus = {
-  installed: false,
-  downloading: false,
-  cacheSizeBytes: 0,
-  cacheFilesCount: 0
 };
 
 interface SettingsContextValue {
   settings: AppSettings;
   secretStatus: SecretStatus;
-  engineStatus: EngineStatus;
+  appVersion: string;
   loading: boolean;
   saveSettings: (next: AppSettings) => Promise<AppSettings>;
   saveSecret: (key: SecretKeyName, value: string) => Promise<SecretStatus>;
   clearSecret: (key: SecretKeyName) => Promise<SecretStatus>;
   testHiFiConnections: (params?: {
-    deezerArl?: string;
     hifiApiUrl?: string;
     hifiApiToken?: string;
   }) => Promise<HiFiConnectionTestReport | null>;
   setDspPreset: (preset: DspPresetId) => Promise<void>;
-  refreshEngineStatus: () => Promise<void>;
-  updateAudioEngine: () => Promise<EngineStatus>;
-  clearAudioCache: () => Promise<EngineStatus>;
+  clearAudioCache: () => Promise<void>;
 }
 
 const SettingsContext = createContext<SettingsContextValue | null>(null);
@@ -58,32 +44,19 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const { streamResolver, updateHiFiRuntimeState } = getEnalRuntime();
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [secretStatus, setSecretStatus] = useState<SecretStatus>(DEFAULT_SECRET_STATUS);
-  const [engineStatus, setEngineStatus] = useState<EngineStatus>(DEFAULT_ENGINE_STATUS);
+  const [appVersion, setAppVersion] = useState<string>('0.2.0');
   const [loading, setLoading] = useState<boolean>(true);
 
   const syncRuntime = useCallback(
-    (s: AppSettings, sec: SecretStatus) => {
+    (s: AppSettings) => {
       updateHiFiRuntimeState({
         audioQuality: s.audioQuality,
-        enableDeezerHifi: s.enableDeezerHifi,
         enableCustomHifi: s.enableCustomHifi,
-        hifiApiUrl: s.hifiApiUrl,
-        hasDeezerArl: sec.hasDeezerArl
+        hifiApiUrl: s.hifiApiUrl
       });
     },
     [updateHiFiRuntimeState]
   );
-
-  const refreshEngineStatus = useCallback(async () => {
-    const bridge = getPlatformBridge();
-    if (!bridge.getEngineStatus) return;
-    try {
-      const st = await bridge.getEngineStatus();
-      setEngineStatus(st);
-    } catch {
-      // Ignore
-    }
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -91,30 +64,23 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     Promise.all([
       bridge.getSettings ? bridge.getSettings() : Promise.resolve(DEFAULT_SETTINGS),
-      bridge.getEngineStatus ? bridge.getEngineStatus() : Promise.resolve(DEFAULT_ENGINE_STATUS),
-      bridge.getSecretStatus ? bridge.getSecretStatus() : Promise.resolve(DEFAULT_SECRET_STATUS)
+      bridge.getSecretStatus ? bridge.getSecretStatus() : Promise.resolve(DEFAULT_SECRET_STATUS),
+      bridge.getAppVersion().catch(() => '0.2.0')
     ])
-      .then(([loadedSettings, loadedEngine, loadedSecrets]) => {
+      .then(([loadedSettings, loadedSecrets, ver]) => {
         if (cancelled) return;
         setSettings(loadedSettings);
-        setEngineStatus(loadedEngine);
         setSecretStatus(loadedSecrets);
-        syncRuntime(loadedSettings, loadedSecrets);
+        if (ver) setAppVersion(ver.replace(/^v/i, ''));
+        syncRuntime(loadedSettings);
         setLoading(false);
       })
       .catch(() => {
         if (!cancelled) setLoading(false);
       });
 
-    const unsub = bridge.onEngineStatus
-      ? bridge.onEngineStatus((nextStatus) => {
-          if (!cancelled) setEngineStatus(nextStatus);
-        })
-      : undefined;
-
     return () => {
       cancelled = true;
-      unsub?.();
     };
   }, [syncRuntime]);
 
@@ -124,21 +90,20 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const prev = settings;
       const saved = bridge.saveSettings ? await bridge.saveSettings(next) : next;
       setSettings(saved);
-      syncRuntime(saved, secretStatus);
+      syncRuntime(saved);
 
       if (
         prev.proxy.mode !== saved.proxy.mode ||
         prev.proxy.customUrl !== saved.proxy.customUrl ||
         prev.audioQuality !== saved.audioQuality ||
         prev.hifiApiUrl !== saved.hifiApiUrl ||
-        prev.enableDeezerHifi !== saved.enableDeezerHifi ||
         prev.enableCustomHifi !== saved.enableCustomHifi
       ) {
         streamResolver.clearCache();
       }
       return saved;
     },
-    [secretStatus, settings, streamResolver, syncRuntime]
+    [settings, streamResolver, syncRuntime]
   );
 
   const saveSecret = useCallback(
@@ -147,7 +112,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (!bridge.setSecret) return secretStatus;
       const nextStatus = await bridge.setSecret(key, value);
       setSecretStatus(nextStatus);
-      syncRuntime(settings, nextStatus);
+      syncRuntime(settings);
       streamResolver.clearCache();
       return nextStatus;
     },
@@ -160,7 +125,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (!bridge.clearSecret) return secretStatus;
       const nextStatus = await bridge.clearSecret(key);
       setSecretStatus(nextStatus);
-      syncRuntime(settings, nextStatus);
+      syncRuntime(settings);
       streamResolver.clearCache();
       return nextStatus;
     },
@@ -169,7 +134,6 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const testHiFiConnections = useCallback(
     async (params?: {
-      deezerArl?: string;
       hifiApiUrl?: string;
       hifiApiToken?: string;
     }): Promise<HiFiConnectionTestReport | null> => {
@@ -187,37 +151,26 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [saveSettings, settings]
   );
 
-  const updateAudioEngine = useCallback(async (): Promise<EngineStatus> => {
-    const bridge = getPlatformBridge();
-    if (!bridge.updateAudioEngine) return engineStatus;
-    const st = await bridge.updateAudioEngine();
-    setEngineStatus(st);
-    return st;
-  }, [engineStatus]);
-
-  const clearAudioCache = useCallback(async (): Promise<EngineStatus> => {
+  const clearAudioCache = useCallback(async (): Promise<void> => {
     const bridge = getPlatformBridge();
     streamResolver.clearCache();
-    if (!bridge.clearAudioDiskCache) return engineStatus;
-    const st = await bridge.clearAudioDiskCache();
-    setEngineStatus(st);
-    return st;
-  }, [engineStatus, streamResolver]);
+    if (bridge.clearAudioCache) {
+      await bridge.clearAudioCache();
+    }
+  }, [streamResolver]);
 
   return (
     <SettingsContext.Provider
       value={{
         settings,
         secretStatus,
-        engineStatus,
+        appVersion,
         loading,
         saveSettings,
         saveSecret,
         clearSecret,
         testHiFiConnections,
         setDspPreset,
-        refreshEngineStatus,
-        updateAudioEngine,
         clearAudioCache
       }}
     >

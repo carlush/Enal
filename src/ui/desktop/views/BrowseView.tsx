@@ -67,7 +67,7 @@ export const BrowseView: React.FC = () => {
         void loadPlaylistsForGenre(list[0]);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось загрузить каталог жанров Deezer');
+      setError(err instanceof Error ? err.message : 'Не удалось загрузить каталог жанров YouTube Music');
     } finally {
       setLoadingGenres(false);
     }
@@ -131,7 +131,7 @@ export const BrowseView: React.FC = () => {
       <div>
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#10e8a0]/10 border border-[#10e8a0]/25 text-[#10e8a0] text-xs font-semibold">
           <Compass className="w-3.5 h-3.5" />
-          Каталог Deezer
+          Каталог YouTube Music
         </div>
         <h1 className="mt-3 text-2xl font-bold text-white">Обзор жанров и подборок</h1>
         <p className="text-xs text-zinc-400 mt-1">

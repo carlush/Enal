@@ -15,7 +15,7 @@ import { DesktopLayout } from './desktop/DesktopLayout';
 const PlatformUiShell: React.FC = () => {
   const bridge = getPlatformBridge();
   if (bridge.platform === 'android') {
-    // Задел под src/ui/mobile/ (на v0.1.1 отдаёт DesktopLayout как fallback)
+    // Задел под src/ui/mobile/ (на v0.2.0 отдаёт DesktopLayout как fallback)
     return <DesktopLayout />;
   }
   return <DesktopLayout />;

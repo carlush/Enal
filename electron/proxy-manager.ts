@@ -4,7 +4,6 @@ import path from 'node:path';
 import type {
   AppSettings,
   AudioQualityMode,
-  BrowserCookieSource,
   DspPresetId,
   ProxySettings
 } from '../src/core/types';
@@ -14,11 +13,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     mode: 'system',
     customUrl: ''
   },
-  browserCookies: 'off',
   audioQuality: 'lossless',
   dspPreset: 'direct',
   hifiApiUrl: '',
-  enableDeezerHifi: true,
   enableCustomHifi: true
 };
 
@@ -35,10 +32,6 @@ function normalizeProxy(raw?: Partial<ProxySettings>): ProxySettings {
     mode,
     customUrl: typeof raw?.customUrl === 'string' ? raw.customUrl.trim() : ''
   };
-}
-
-function normalizeCookies(val: unknown): BrowserCookieSource {
-  return val === 'firefox' || val === 'chrome' || val === 'edge' ? val : 'off';
 }
 
 function normalizeQuality(val: unknown): AudioQualityMode {
@@ -58,10 +51,11 @@ function normalizeHifiUrl(val: unknown): string {
 export function loadAppSettings(): AppSettings {
   try {
     const filePath = getSettingsFilePath();
-    if (!fs.existsSync(filePath)) return { ...DEFAULT_APP_SETTINGS, proxy: { ...DEFAULT_APP_SETTINGS.proxy } };
+    if (!fs.existsSync(filePath)) {
+      return { ...DEFAULT_APP_SETTINGS, proxy: { ...DEFAULT_APP_SETTINGS.proxy } };
+    }
 
     const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, unknown>;
-    // Поддержка миграции со старого формата v0.1.1 ({ mode, customUrl })
     const proxyRaw =
       raw.proxy && typeof raw.proxy === 'object'
         ? (raw.proxy as Partial<ProxySettings>)
@@ -69,11 +63,9 @@ export function loadAppSettings(): AppSettings {
 
     return {
       proxy: normalizeProxy(proxyRaw),
-      browserCookies: normalizeCookies(raw.browserCookies),
       audioQuality: normalizeQuality(raw.audioQuality),
       dspPreset: normalizeDsp(raw.dspPreset),
       hifiApiUrl: normalizeHifiUrl(raw.hifiApiUrl),
-      enableDeezerHifi: raw.enableDeezerHifi !== false,
       enableCustomHifi: raw.enableCustomHifi !== false
     };
   } catch {
@@ -118,11 +110,9 @@ export function validateAppSettings(settings: AppSettings): AppSettings {
 
   return {
     proxy,
-    browserCookies: normalizeCookies(settings.browserCookies),
     audioQuality: normalizeQuality(settings.audioQuality),
     dspPreset: normalizeDsp(settings.dspPreset),
     hifiApiUrl,
-    enableDeezerHifi: settings.enableDeezerHifi !== false,
     enableCustomHifi: settings.enableCustomHifi !== false
   };
 }
@@ -156,42 +146,4 @@ export async function applyAppSettings(rawSettings: AppSettings): Promise<AppSet
 
   saveAppSettings(normalized);
   return normalized;
-}
-
-/**
- * Разрешает реальный URL прокси для передачи в аргумент yt-dlp (--proxy).
- * Возвращает:
- *  - string (например "http://127.0.0.1:7890" или "socks5://127.0.0.1:1080")
- *  - "" при режиме direct (явно отключает env-прокси в yt-dlp)
- *  - null если система подключается напрямую (DIRECT)
- */
-export async function resolveProxyForYtDlp(
-  settings: AppSettings,
-  targetUrl = 'https://www.youtube.com'
-): Promise<string | null> {
-  if (settings.proxy.mode === 'direct') {
-    return '';
-  }
-  if (settings.proxy.mode === 'custom' && settings.proxy.customUrl) {
-    return settings.proxy.customUrl;
-  }
-
-  try {
-    const resolved = await session.defaultSession.resolveProxy(targetUrl);
-    // Формат Chromium PAC: "PROXY 127.0.0.1:7890; DIRECT" или "SOCKS5 127.0.0.1:1080"
-    const firstHop = resolved.split(';')[0]?.trim();
-    if (!firstHop || firstHop.toUpperCase() === 'DIRECT') {
-      return null;
-    }
-    const [scheme, hostPort] = firstHop.split(/\s+/);
-    if (!hostPort) return null;
-    const upper = scheme.toUpperCase();
-    if (upper === 'PROXY' || upper === 'HTTP') return `http://${hostPort}`;
-    if (upper === 'HTTPS') return `https://${hostPort}`;
-    if (upper === 'SOCKS5') return `socks5://${hostPort}`;
-    if (upper === 'SOCKS4' || upper === 'SOCKS') return `socks4://${hostPort}`;
-  } catch {
-    // Fallback to null
-  }
-  return null;
 }

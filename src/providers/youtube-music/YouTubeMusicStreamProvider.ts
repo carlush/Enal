@@ -1,3 +1,6 @@
+/**
+ * Прямой 1-в-1 аудиопровайдер YouTube Music через нативный Electron Innertube API (Opus / AAC).
+ */
 import {
   getPlatformBridge,
   type AudioStreamProvider,
@@ -7,12 +10,14 @@ import {
   type Track
 } from '@core';
 
+const VALID_VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+
 export const YOUTUBE_MUSIC_MANIFEST: PluginManifest = {
   id: 'com.enal.provider.ytmusic',
-  name: 'YouTube Music (yt-dlp)',
-  version: '0.1.1',
+  name: 'YouTube Music (Innertube 1:1)',
+  version: '0.2.0',
   description:
-    'Поиск чистого аудиопотока максимального качества (Opus / WebM / AAC) через yt-dlp без видеопотоков с учётом длительности и Official Audio / Topic.',
+    'Прямой резолв чистого аудиопотока (Opus 48 kHz / AAC) по точному videoId через YouTube Music Innertube API без сторонних бинарников.',
   author: 'Enal Core',
   capabilities: ['audio-stream'],
   platforms: ['desktop'],
@@ -20,23 +25,47 @@ export const YOUTUBE_MUSIC_MANIFEST: PluginManifest = {
   builtin: true
 };
 
+export function resolveTrackVideoId(
+  track: Pick<Track, 'id' | 'sourceId' | 'providerId' | 'videoId'>,
+  preferredVideoId?: string
+): string | undefined {
+  const candidates = [
+    preferredVideoId,
+    track.videoId,
+    track.providerId === 'com.enal.provider.ytm-catalog' ? track.sourceId : undefined,
+    track.id.startsWith('ytm:') ? track.id.slice(4) : undefined
+  ];
+  for (const cand of candidates) {
+    if (cand && VALID_VIDEO_ID_RE.test(cand.trim())) {
+      return cand.trim();
+    }
+  }
+  return undefined;
+}
+
 export class YouTubeMusicStreamProvider implements AudioStreamProvider {
   readonly id = YOUTUBE_MUSIC_MANIFEST.id;
   readonly manifest = YOUTUBE_MUSIC_MANIFEST;
   readonly priority = 100;
 
   canResolve(track: Track): boolean {
-    return Boolean(track.title && track.artist);
+    return Boolean(track.videoId || (track.title && track.artist));
   }
 
   async resolveStream(track: Track, options?: StreamResolveOptions): Promise<ResolvedStream> {
     const bridge = getPlatformBridge();
     if (!bridge.resolveAudioWithEngine) {
-      throw new Error('Текущая платформа не поддерживает аудиодвижок yt-dlp.');
+      throw new Error('Текущая платформа не поддерживает нативный Innertube аудиодвижок.');
     }
+
+    const excluded = new Set(options?.excludeVideoIds ?? []);
+    const candidateVideoId = resolveTrackVideoId(track, options?.preferredVideoId);
+    const directVideoId =
+      candidateVideoId && !excluded.has(candidateVideoId) ? candidateVideoId : undefined;
 
     const res = await bridge.resolveAudioWithEngine({
       trackId: track.id,
+      ...(directVideoId ? { videoId: directVideoId } : {}),
       title: track.title,
       artist: track.artist,
       album: track.album,

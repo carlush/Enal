@@ -487,7 +487,7 @@ async function runSmoke(opts) {
             const main = document.querySelector('main');
             if (!main) return null;
             const text = main.innerText || '';
-            if (text.includes('Поиск в Deezer...')) return null;
+            if (text.includes('Поиск в YouTube Music...')) return null;
             const errBox = main.querySelector('.text-rose-300');
             if (errBox) return { error: errBox.textContent.trim() };
             const topCard = main.querySelector('[data-testid="top-result-card"]');
@@ -544,7 +544,7 @@ async function runSmoke(opts) {
               const main = document.querySelector('main');
               if (!main) return null;
               const text = main.innerText || '';
-              if (text.includes('Поиск в Deezer...')) return null;
+              if (text.includes('Поиск в YouTube Music...')) return null;
               const errBox = main.querySelector('.text-rose-300');
               if (errBox) return { error: errBox.textContent.trim() };
               const headings = Array.from(main.querySelectorAll('h2'));
@@ -611,11 +611,13 @@ async function runSmoke(opts) {
               const pauseBtn = footer.querySelector('button[title*="Пауза"]');
               const titleEl = footer.querySelector('.text-sm.font-semibold.text-white.truncate');
               const artistEl = footer.querySelector('.text-xs.text-zinc-400.truncate');
+              const engineMatch = tooltip.match(/движок:\s*([^\s·]+)/i);
               return {
                 trackTitle: titleEl?.textContent?.trim() || '',
                 trackArtist: artistEl?.textContent?.trim() || '',
                 qualityBadge: badge?.textContent?.trim() || null,
                 stream: tooltip || streamSpan?.textContent?.trim() || '',
+                engine: engineMatch ? engineMatch[1] : null,
                 status: pauseBtn ? 'playing' : 'resolved'
               };
             }
@@ -635,6 +637,9 @@ async function runSmoke(opts) {
       if (resolveOutcome.error) {
         throw new Error(`Track stream resolution failed: ${resolveOutcome.error}`);
       }
+      if (resolveOutcome.engine && resolveOutcome.engine !== 'innertube' && resolveOutcome.engine !== 'custom-hifi') {
+        throw new Error(`Unexpected fallback engine "${resolveOutcome.engine}" (expected innertube)`);
+      }
 
       report.resolve = {
         ok: true,
@@ -644,6 +649,7 @@ async function runSmoke(opts) {
           : resolveOutcome.trackTitle || clickedTrack,
         qualityBadge: resolveOutcome.qualityBadge,
         stream: resolveOutcome.stream,
+        engine: resolveOutcome.engine,
         status: resolveOutcome.status,
         durationMs: Date.now() - resolveStart
       };

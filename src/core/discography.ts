@@ -66,7 +66,7 @@ export function normalizeAlbumGroupKey(title: string): string {
 }
 
 /**
- * Определяет категорию релиза на основе Deezer recordType, метаданных MusicBrainz и эвристики названия.
+ * Определяет категорию релиза на основе recordType провайдера каталога, метаданных MusicBrainz и эвристики названия.
  */
 export function classifyAlbumCategory(
   album: Album,

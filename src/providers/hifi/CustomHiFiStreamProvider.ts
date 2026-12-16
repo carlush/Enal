@@ -13,7 +13,7 @@ import {
 export const CUSTOM_HIFI_MANIFEST: PluginManifest = {
   id: 'com.enal.provider.custom-hifi',
   name: 'Custom Hi-Fi API (FLAC)',
-  version: '0.1.3',
+  version: '0.2.0',
   description:
     'Подключение пользовательского инстанса Hi-Fi API (FLAC / AAC 320) с поиском по ISRC и поддержкой BTS-манифеста или прямого потока.',
   author: 'Enal Core',

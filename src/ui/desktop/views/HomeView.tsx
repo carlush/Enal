@@ -122,7 +122,7 @@ export const HomeView: React.FC = () => {
     async (forceRefresh = false) => {
       const provider = registry.getPrimaryMetadataProvider();
       if (!provider) {
-        setError('Провайдер метаданных отключён. Включите Deezer Metadata в разделе «Плагины».');
+        setError('Провайдер метаданных отключён. Включите YouTube Music Catalog в разделе «Плагины».');
         setLoading(false);
         return;
       }
@@ -415,12 +415,12 @@ export const HomeView: React.FC = () => {
         </section>
       )}
 
-      {/* Полка 2: Плейлисты в тренде (Deezer /chart/0/playlists) */}
+      {/* Полка 2: Плейлисты в тренде (YouTube Music Home & Charts) */}
       {feed.trendingPlaylists.length > 0 && (
         <section>
           <HorizontalShelfHeader
             title="Плейлисты в тренде"
-            subtitle="Актуальные подборки редакции и чарты Deezer"
+            subtitle="Актуальные подборки и миксы YouTube Music"
             scrollRef={trendingScrollRef}
           />
           <div
@@ -459,7 +459,7 @@ export const HomeView: React.FC = () => {
         </section>
       )}
 
-      {/* Полка 3: Популярные альбомы (Deezer /chart/0/albums, 1800px HQ) */}
+      {/* Полка 3: Популярные альбомы (YouTube Music Explore, HQ) */}
       {feed.popularAlbums.length > 0 && (
         <section>
           <HorizontalShelfHeader

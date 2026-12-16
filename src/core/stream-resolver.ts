@@ -56,7 +56,7 @@ export class StreamResolver {
 
     const promise = this.resolveWithWaterfall(track, {
       ...options,
-      preferredVideoId: options?.preferredVideoId ?? hintedVideoId
+      preferredVideoId: options?.preferredVideoId ?? track.videoId ?? hintedVideoId
     }).finally(() => {
       if (this.inFlight.get(track.id) === promise) {
         this.inFlight.delete(track.id);

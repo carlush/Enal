@@ -19,7 +19,6 @@ import { getTrackThumbUrl } from '@core';
 import { useLibrary } from '../context/LibraryContext';
 import { useNavigation } from '../context/NavigationContext';
 import { usePlayer } from '../context/PlayerContext';
-import { useSettings } from '../context/SettingsContext';
 import { formatSampleRate, formatTime } from '../utils/format';
 
 export const PlayerBar: React.FC = () => {
@@ -48,7 +47,6 @@ export const PlayerBar: React.FC = () => {
     setCinemaOpen
   } = usePlayer();
 
-  const { engineStatus } = useSettings();
   const { isLiked, toggleLike } = useLibrary();
   const { navigate } = useNavigation();
 
@@ -160,9 +158,7 @@ export const PlayerBar: React.FC = () => {
               <div className="mt-1 flex items-center gap-1.5">
                 {status === 'resolving' ? (
                   <span className="text-[10px] text-[#10e8a0] font-medium truncate">
-                    {engineStatus.downloading
-                      ? engineStatus.statusText ?? 'Подготовка аудиодвижка...'
-                      : 'Подбор чистого аудиопотока...'}
+                    Подключение к аудиопотоку...
                   </span>
                 ) : currentStream ? (
                   <span

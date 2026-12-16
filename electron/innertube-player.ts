@@ -1,19 +1,26 @@
 /**
- * Быстрый 2-этапный резолвер студийного аудио через прямой YouTube / YouTube Music InnerTube API.
- * Использует строго electronFetch для работы системного прокси без запуска yt-dlp.exe на основном пути.
+ * Нативный 1-в-1 резолвер аудиопотоков YouTube Music через прямой InnerTube API.
+ * При наличии videoId идёт напрямую в /youtubei/v1/player без текстового поиска и без yt-dlp.
  */
 import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AudioQualityMode, YtDlpResolveRequest, YtDlpResolveResponse } from '../src/core/types';
+import type {
+  AudioQualityMode,
+  StreamResolveRequest,
+  StreamResolveResponse
+} from '../src/core/types';
 import { electronFetch, formatNetworkError } from './net-fetch';
-import type { StreamRegistrationPayload } from './ytdlp-engine';
+import type { StreamRegistrationPayload } from './stream-proxy';
 
+const YTM_HOME_URL = 'https://music.youtube.com/';
 const YTM_SEARCH_URL = 'https://music.youtube.com/youtubei/v1/search?prettyPrint=false';
 const YT_SEARCH_URL = 'https://www.youtube.com/youtubei/v1/search?prettyPrint=false';
 const YT_PLAYER_URL = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
 const YTM_SONGS_FILTER_PARAMS = 'EgWKAQIIAWoMEAMQBBAJEAoQBRAV';
 const TRACK_MATCHES_MAX_ENTRIES = 2000;
+const VISITOR_DATA_TTL_MS = 30 * 60 * 1000;
+const VALID_VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
 export interface TrackMatchRecord {
   videoId: string;
@@ -59,10 +66,25 @@ interface PlayerClientProfile {
   name: string;
   userAgent: string;
   client: Record<string, unknown>;
-  thirdParty?: Record<string, unknown>;
 }
 
 const PLAYER_CLIENTS: PlayerClientProfile[] = [
+  {
+    name: 'ANDROID_VR',
+    userAgent:
+      'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+    client: {
+      clientName: 'ANDROID_VR',
+      clientVersion: '1.60.19',
+      deviceMake: 'Oculus',
+      deviceModel: 'Quest 3',
+      androidSdkVersion: 32,
+      osName: 'Android',
+      osVersion: '12',
+      hl: 'en',
+      gl: 'US'
+    }
+  },
   {
     name: 'IOS',
     userAgent: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)',
@@ -89,34 +111,6 @@ const PLAYER_CLIENTS: PlayerClientProfile[] = [
       hl: 'en',
       gl: 'US'
     }
-  },
-  {
-    name: 'ANDROID_VR',
-    userAgent:
-      'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
-    client: {
-      clientName: 'ANDROID_VR',
-      clientVersion: '1.60.19',
-      deviceMake: 'Oculus',
-      deviceModel: 'Quest 3',
-      androidSdkVersion: 32,
-      osName: 'Android',
-      osVersion: '12',
-      hl: 'en',
-      gl: 'US'
-    }
-  },
-  {
-    name: 'TV_EMBEDDED',
-    userAgent:
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-    client: {
-      clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER',
-      clientVersion: '2.0',
-      hl: 'en',
-      gl: 'US'
-    },
-    thirdParty: { embedUrl: 'https://www.youtube.com/' }
   }
 ];
 
@@ -151,8 +145,9 @@ export interface InnerTubeStage1Result {
 }
 
 export interface InnerTubeResolveOutput {
-  response: YtDlpResolveResponse;
+  response: StreamResolveResponse;
   candidate: YtmSongCandidate;
+  directMatch: boolean;
   searchMs: number;
   resolveMs: number;
   totalMs: number;
@@ -161,6 +156,7 @@ export interface InnerTubeResolveOutput {
 export class InnerTubeAudioPlayer {
   private matchCache: Map<string, TrackMatchRecord> | null = null;
   private cachedVisitorData: string | undefined;
+  private visitorDataFetchedAt = 0;
 
   private getMatchCachePath(): string {
     return path.join(app.getPath('userData'), 'track-matches.json');
@@ -228,24 +224,75 @@ export class InnerTubeAudioPlayer {
     }
   }
 
+  clearMatchCache(): void {
+    this.matchCache = new Map();
+    try {
+      const filePath = this.getMatchCachePath();
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+
+  private async ensureVisitorData(force = false): Promise<string | undefined> {
+    if (
+      !force &&
+      this.cachedVisitorData &&
+      this.cachedVisitorData.length > 80 &&
+      Date.now() - this.visitorDataFetchedAt < VISITOR_DATA_TTL_MS
+    ) {
+      return this.cachedVisitorData;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await electronFetch(YTM_HOME_URL, {
+        method: 'GET',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+        },
+        signal: controller.signal
+      });
+      if (res.ok) {
+        const html = await res.text();
+        const vd = html.split('"VISITOR_DATA":"')[1]?.split('"')[0];
+        if (vd && vd.length > 20) {
+          this.cachedVisitorData = vd;
+          this.visitorDataFetchedAt = Date.now();
+        }
+      }
+    } catch {
+      // Отсутствие visitorData не фатально — продолжаем без него
+    } finally {
+      clearTimeout(timer);
+    }
+
+    return this.cachedVisitorData;
+  }
+
   async resolveFastAudio(params: {
-    req: YtDlpResolveRequest;
+    req: StreamResolveRequest;
     quality: AudioQualityMode;
-    formatSelector: string;
     registerStream: (payload: StreamRegistrationPayload) => string;
     onLog?: (line: string) => void;
   }): Promise<InnerTubeResolveOutput> {
-    const { req, quality, formatSelector, registerStream, onLog } = params;
+    const { req, quality, registerStream, onLog } = params;
     const totalStart = Date.now();
     const excludeSet = new Set(req.excludeVideoIds ?? []);
 
-    // Этап 1: подбор студийного videoId (из userData/track-matches.json или через YTM Songs API)
-    const stage1 = await this.resolveStudioCandidate(req, excludeSet);
-    let candidate = stage1.candidate;
-    let searchMs = stage1.searchMs;
-    let score = stage1.score;
+    const directVideoId =
+      req.videoId && VALID_VIDEO_ID_RE.test(req.videoId.trim()) && !excludeSet.has(req.videoId.trim())
+        ? req.videoId.trim()
+        : undefined;
 
-    const stage2Start = Date.now();
+    let candidate: YtmSongCandidate;
+    let searchMs = 0;
+    let score = 1000;
+    let directMatch = false;
     let playerRes: {
       streamUrl: string;
       userAgent: string;
@@ -257,21 +304,63 @@ export class InnerTubeAudioPlayer {
       ext: string;
     };
 
+    if (directVideoId) {
+      // Прямой 1-в-1 резолв потока по точному videoId из каталога YTM (без поиска и угадывания)
+      directMatch = true;
+      candidate = {
+        id: directVideoId,
+        title: req.title,
+        artist: req.artist,
+        channel: req.artist,
+        album: req.album,
+        durationSec: req.durationSec,
+        isTopic: true,
+        isYtmSong: true
+      };
+      const visitorData = await this.ensureVisitorData();
+      const stage2Start = Date.now();
+      playerRes = await this.resolvePlayerStreamWithProbe(directVideoId, quality, visitorData);
+      const resolveMs = Date.now() - stage2Start;
+      const totalMs = Date.now() - totalStart;
+
+      return this.buildResolveOutput({
+        req,
+        candidate,
+        directMatch,
+        score,
+        searchMs: 0,
+        resolveMs,
+        totalMs,
+        playerRes,
+        registerStream
+      });
+    }
+
+    // Запасной путь только для старых сохранённых треков без videoId (например, миграция с v0.1.x)
+    const stage1 = await this.resolveStudioCandidate(req, excludeSet);
+    candidate = stage1.candidate;
+    searchMs = stage1.searchMs;
+    score = stage1.score;
+
+    const stage2Start = Date.now();
     try {
+      const visitorData = await this.ensureVisitorData();
       playerRes = await this.resolvePlayerStreamWithProbe(
         candidate.id,
         quality,
-        stage1.visitorData ?? this.cachedVisitorData
+        visitorData ?? stage1.visitorData
       );
     } catch (firstErr) {
-      // Если видео из кэша track-matches.json больше недоступно — переищем живого кандидата 1 раз
       if (stage1.fromMatchCache) {
         onLog?.(
           `[InnerTube] Кэшированный videoId=${candidate.id} недоступен (${formatNetworkError(firstErr)}), перепоиск...`
         );
         excludeSet.add(candidate.id);
         this.deleteMatch(req.trackId);
-        const reSearch = await this.resolveStudioCandidate({ ...req, forceRefresh: true }, excludeSet);
+        const reSearch = await this.resolveStudioCandidate(
+          { ...req, forceRefresh: true },
+          excludeSet
+        );
         candidate = reSearch.candidate;
         searchMs += reSearch.searchMs;
         score = reSearch.score;
@@ -288,6 +377,51 @@ export class InnerTubeAudioPlayer {
     const resolveMs = Date.now() - stage2Start;
     const totalMs = Date.now() - totalStart;
 
+    return this.buildResolveOutput({
+      req,
+      candidate,
+      directMatch: false,
+      score,
+      searchMs,
+      resolveMs,
+      totalMs,
+      playerRes,
+      registerStream
+    });
+  }
+
+  private buildResolveOutput(params: {
+    req: StreamResolveRequest;
+    candidate: YtmSongCandidate;
+    directMatch: boolean;
+    score: number;
+    searchMs: number;
+    resolveMs: number;
+    totalMs: number;
+    playerRes: {
+      streamUrl: string;
+      userAgent: string;
+      mimeType: string;
+      codec: string;
+      codecLabel: string;
+      bitrateKbps: number;
+      sampleRateHz: number;
+      ext: string;
+    };
+    registerStream: (payload: StreamRegistrationPayload) => string;
+  }): InnerTubeResolveOutput {
+    const {
+      req,
+      candidate,
+      directMatch,
+      score,
+      searchMs,
+      resolveMs,
+      totalMs,
+      playerRes,
+      registerStream
+    } = params;
+
     const webpageUrl = `https://music.youtube.com/watch?v=${candidate.id}`;
     const proxyUrl = registerStream({
       trackKey: `youtube:${req.trackId}:${candidate.id}`,
@@ -298,11 +432,10 @@ export class InnerTubeAudioPlayer {
       },
       mimeType: playerRes.mimeType,
       ext: playerRes.ext,
-      formatSelector,
       isHls: false
     });
 
-    const response: YtDlpResolveResponse = {
+    const response: StreamResolveResponse = {
       streamUrl: proxyUrl,
       mimeType: playerRes.mimeType,
       isHls: false,
@@ -319,7 +452,7 @@ export class InnerTubeAudioPlayer {
       matchedArtist: candidate.artist || candidate.channel || req.artist,
       matchedDurationSec: candidate.durationSec || req.durationSec,
       matchScore: score,
-      matchLabel: 'YouTube Music',
+      matchLabel: directMatch ? 'YouTube Music · 1:1' : 'YouTube Music',
       expiresAt: parseExpireTimestampMs(playerRes.streamUrl),
       timings: {
         searchMs,
@@ -331,6 +464,7 @@ export class InnerTubeAudioPlayer {
     return {
       response,
       candidate,
+      directMatch,
       searchMs,
       resolveMs,
       totalMs
@@ -338,13 +472,12 @@ export class InnerTubeAudioPlayer {
   }
 
   async resolveStudioCandidate(
-    req: YtDlpResolveRequest,
+    req: StreamResolveRequest,
     excludeSet: Set<string>
   ): Promise<InnerTubeStage1Result> {
     const cached = !req.forceRefresh ? this.getCachedMatch(req.trackId) : undefined;
     if (cached && !excludeSet.has(cached.videoId)) {
       if (isDurationMismatch(req.durationSec, cached.durationSec)) {
-        // Удаляем залипший в кэше полный альбом / ролик с несовпадающей длительностью
         this.deleteMatch(req.trackId);
         excludeSet.add(cached.videoId);
       } else {
@@ -372,10 +505,8 @@ export class InnerTubeAudioPlayer {
     const cleanTitle = stripParentheticals(req.title);
     const cleanAlbum = req.album ? sanitizeAlbumHint(req.album) : '';
     const baseQuery = `${cleanArtist} ${cleanTitle}`.trim();
-
     const primaryQuery = cleanAlbum ? `${baseQuery} ${cleanAlbum}` : baseQuery;
 
-    // 1. Первый проход: строгая вкладка YouTube Music «Songs»
     let ytmSearch = await this.searchYtmSongs(primaryQuery, YTM_SONGS_FILTER_PARAMS);
     let ranked = rankCandidates(ytmSearch.candidates, req, excludeSet);
 
@@ -391,7 +522,6 @@ export class InnerTubeAudioPlayer {
       }
     }
 
-    // 2. Если вкладка «Songs» не дала студийного кандидата с score > -500 — проход без фильтра «Songs» (YTM + YT /search для инди/лоу-фай)
     if (ranked.length === 0 || ranked[0].score <= -500) {
       try {
         const unfilteredYtm = await this.searchYtmSongs(baseQuery, undefined);
@@ -404,7 +534,7 @@ export class InnerTubeAudioPlayer {
           ranked = unfilteredRanked;
         }
       } catch {
-        // Пробуем стандартный YouTube /search ниже
+        // Пробуем общий поиск YouTube ниже
       }
     }
 
@@ -486,7 +616,7 @@ export class InnerTubeAudioPlayer {
       };
 
       const visitorData = json?.responseContext?.visitorData;
-      if (visitorData) {
+      if (visitorData && (!this.cachedVisitorData || visitorData.length > this.cachedVisitorData.length)) {
         this.cachedVisitorData = visitorData;
       }
 
@@ -585,8 +715,7 @@ export class InnerTubeAudioPlayer {
           headers,
           body: JSON.stringify({
             context: {
-              client: clientPayload,
-              ...(profile.thirdParty ? { thirdParty: profile.thirdParty } : {})
+              client: clientPayload
             },
             videoId,
             contentCheckOk: true,
@@ -667,7 +796,6 @@ function selectBestAudioFormat(
   const byBitrateDesc = (a: InnerTubeAdaptiveFormat, b: InnerTubeAdaptiveFormat) =>
     (b.averageBitrate ?? b.bitrate ?? 0) - (a.averageBitrate ?? a.bitrate ?? 0);
 
-  // Приоритет: Opus 774 / 251 (максимальный Opus 48 kHz) → лучший webm/opus → itag 140 (AAC 128 kbps)
   const highOpus = formats
     .filter((f) => f.itag === 774 || f.itag === 251)
     .sort(byBitrateDesc);
@@ -751,10 +879,7 @@ function extractSearchCandidates(root: unknown, isYtmSongsTab = true): YtmSongCa
           flexColumns?: Array<{
             musicResponsiveListItemFlexColumnRenderer?: {
               text?: {
-                runs?: Array<{
-                  text?: string;
-                  navigationEndpoint?: { browseEndpoint?: { browseId?: string } };
-                }>;
+                runs?: Array<{ text?: string }>;
               };
             };
           }>;
@@ -865,7 +990,7 @@ function extractSearchCandidates(root: unknown, isYtmSongsTab = true): YtmSongCa
 
 export function rankCandidates(
   candidates: YtmSongCandidate[],
-  req: YtDlpResolveRequest,
+  req: StreamResolveRequest,
   excludeSet?: Set<string>
 ): Array<{ candidate: YtmSongCandidate; score: number }> {
   return candidates
@@ -879,8 +1004,10 @@ export function rankCandidates(
 
 export function extractTitleCore(value: string): string {
   return normalizeText(
-    stripParentheticals(value)
-      .replace(/\s+-\s+(?:\d{4}\s+)?(?:remaster(?:ed)?|single\s+version|radio\s+edit|album\s+version|edit|mono|stereo)\b.*$/i, '')
+    stripParentheticals(value).replace(
+      /\s+-\s+(?:\d{4}\s+)?(?:remaster(?:ed)?|single\s+version|radio\s+edit|album\s+version|edit|mono|stereo)\b.*$/i,
+      ''
+    )
   );
 }
 
@@ -894,13 +1021,12 @@ export function isDurationMismatch(
 }
 
 /**
- * Жёсткий анти-концертный скоринг студийных версий, защита ядра названия и гейт длительности относительно Deezer.
+ * Жёсткий анти-концертный скоринг студийных версий, защита ядра названия и гейт длительности.
  */
 export function scoreStudioCandidate(
   candidate: YtmSongCandidate,
-  req: YtDlpResolveRequest
+  req: StreamResolveRequest
 ): number {
-  // Жёсткий гейт по длительности: мгновенная дисквалификация полных альбомов / часовых миксов
   if (isDurationMismatch(req.durationSec, candidate.durationSec)) {
     return -10000;
   }
@@ -916,7 +1042,6 @@ export function scoreStudioCandidate(
   const candArtistNorm = normalizeText(candidate.artist);
   const candAlbumNorm = normalizeText(stripParentheticals(candidate.album ?? ''));
 
-  // Для обычных YouTube-роликов формата "Artist - Title" учитываем ядро без имени артиста
   const candTitleWithoutArtist =
     reqArtistNorm && candTitleCore.includes(reqArtistNorm)
       ? candTitleCore.replace(reqArtistNorm, ' ').replace(/\s+/g, ' ').trim()
@@ -924,7 +1049,6 @@ export function scoreStudioCandidate(
 
   let score = 0;
 
-  // Жёсткая защита ядра названия: при пересечении значимых слов < 60% штраф -2000 даже для "- Topic"
   const coreOverlap = Math.max(
     tokenOverlap(reqTitleCore, candTitleCore),
     candTitleWithoutArtist ? tokenOverlap(reqTitleCore, candTitleWithoutArtist) : 0
@@ -933,11 +1057,9 @@ export function scoreStudioCandidate(
     score -= 2000;
   }
 
-  // Приоритет официальных Art Tracks из YouTube Music «Songs» и каналов «- Topic»
   if (candidate.isYtmSong) score += 60;
   if (candidate.isTopic || candChannelNorm.includes('topic')) score += 35;
 
-  // Совпадение названия трека
   const effectiveCandTitle = candTitleWithoutArtist || candTitleCore;
   if (
     candTitleNorm === reqTitleNorm ||
@@ -953,7 +1075,6 @@ export function scoreStudioCandidate(
     score += Math.round(coreOverlap * 32);
   }
 
-  // Приоритет оригинальной альбомной студийки против Single Version / Radio Edit / Edit (если их нет в запросе)
   const reqFullText = `${reqTitleNorm} ${reqAlbumNorm}`.trim();
   const candFullText = `${candTitleNorm} ${candAlbumNorm}`.trim();
   const hasEditInReq = /\b(?:radio\s+edit|single\s+version|edit)\b/i.test(reqFullText);
@@ -962,7 +1083,6 @@ export function scoreStudioCandidate(
     score -= 150;
   }
 
-  // Совпадение артиста
   if (reqArtistNorm) {
     if (
       candArtistNorm.includes(reqArtistNorm) ||
@@ -981,7 +1101,6 @@ export function scoreStudioCandidate(
     }
   }
 
-  // Учёт альбома из Deezer (если совпадает студийный альбом — дополнительный приоритет)
   if (reqAlbumNorm && candAlbumNorm) {
     if (candAlbumNorm === reqAlbumNorm || candAlbumNorm.includes(reqAlbumNorm)) {
       score += 24;
@@ -990,7 +1109,6 @@ export function scoreStudioCandidate(
     }
   }
 
-  // Сверка длительности с Deezer (±5 сек — максимальный приоритет, >12 сек — сильный штраф)
   if (req.durationSec > 0 && candidate.durationSec > 0) {
     const diff = Math.abs(req.durationSec - candidate.durationSec);
     if (diff <= 2) score += 70;
@@ -1000,7 +1118,6 @@ export function scoreStudioCandidate(
     else score -= 260;
   }
 
-  // Жёсткий штраф -1000 за Live / Concert / Remix / Cover / Karaoke / Slowed, если их нет в исходном треке
   const titleAndChannel = `${candTitleNorm} ${candChannelNorm}`.trim();
 
   for (const kw of ANTI_STUDIO_KEYWORDS) {
@@ -1075,7 +1192,7 @@ function parseExpireTimestampMs(streamUrl: string): number {
       if (Number.isFinite(sec) && sec > 0) return sec * 1000;
     }
   } catch {
-    // Ignore
+    // Ignore invalid URL
   }
   return Date.now() + 4 * 60 * 60 * 1000;
 }

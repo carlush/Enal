@@ -1,6 +1,6 @@
 /**
  * Фоновый обогатитель дискографии через MusicBrainz WS2 API.
- * Все запросы идут строго через getPlatformBridge().httpRequest с User-Agent Enal/0.1.4,
+ * Все запросы идут строго через getPlatformBridge().httpRequest с User-Agent Enal/0.2.0,
  * глобальным rate-limiter (>= 1100 мс между запросами) и кэшированием (in-memory + localStorage).
  */
 import {
@@ -16,7 +16,7 @@ import {
 
 const MB_BASE = 'https://musicbrainz.org/ws/2';
 const MB_HEADERS = {
-  'User-Agent': 'Enal/0.1.4 (https://github.com/carlush/Enal)',
+  'User-Agent': 'Enal/0.2.0 (https://github.com/carlush/Enal)',
   Accept: 'application/json'
 };
 const MIN_INTERVAL_MS = 1100;

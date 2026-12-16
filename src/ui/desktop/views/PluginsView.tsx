@@ -93,7 +93,7 @@ export const PluginsView: React.FC = () => {
           </div>
           <h1 className="mt-3 text-2xl font-bold text-white">Плагины и провайдеры</h1>
           <p className="text-sm text-zinc-400 mt-1">
-            Источники метаданных, аудиопотоков (`yt-dlp`), DSP-эффекты и системные интеграции.
+            Источники каталога и аудиопотоков (YouTube Music Innertube 1:1, Custom Hi-Fi), DSP-эффекты и системные интеграции.
           </p>
         </div>
 
